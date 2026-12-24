@@ -1,14 +1,11 @@
 import nodemailer from "nodemailer";
 import { db } from "./db";
 
-export const appUrl = () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
-
-export function emitJobChanged(job: { id: string; trackToken: string; technicianId: string | null }) {
-  const io = (globalThis as { __fixflowIo?: { to: (r: string[]) => { emit: (e: string) => void } } }).__fixflowIo;
-  const rooms = ["staff", `job:${job.trackToken}`];
-  if (job.technicianId) rooms.push(`tech:${job.technicianId}`);
-  io?.to(rooms).emit("changed");
-}
+/** The site's public address. Vercel provides its own when APP_URL is not set. */
+export const appUrl = () => {
+  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return (process.env.APP_URL || (vercel ? `https://${vercel}` : "http://localhost:3000")).replace(/\/$/, "");
+};
 
 /** Logs every email; also sends it when SMTP is configured. Never throws. */
 export async function sendEmail(to: string, subject: string, body: string) {

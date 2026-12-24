@@ -12,7 +12,7 @@ export async function changePassword(_: ActionState, form: FormData): Promise<Ac
   const user = await currentUser();
   if (!user) redirect("/login");
   return guard(async () => {
-    rateLimit(`password:${user.id}`, 5, 15 * 60_000);
+    await rateLimit(`password:${user.id}`, 5, 15 * 60_000);
     const current = String(form.get("currentPassword") ?? "");
     const next = String(form.get("newPassword") ?? "");
     checkNewPassword(next);

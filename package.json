@@ -11,6 +11,7 @@
     "start": "node server.mjs --prod",
     "seed": "tsx prisma/seed.ts",
     "create-admin": "tsx scripts/create-admin.ts",
+    "create-admin:live": "tsx --env-file=.env.live scripts/create-admin.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx scripts/flow-test.ts && tsx scripts/otp-test.ts",
     "test:otp": "tsx scripts/otp-test.ts",
@@ -18,6 +19,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@vercel/blob": "^3.0.1",
     "bcryptjs": "^3.0.3",
     "jose": "^6.3.1",
     "next": "^16.5.3",
@@ -25,9 +27,7 @@
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "socket.io": "^4.8.4",
-    "socket.io-client": "^4.8.4"
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

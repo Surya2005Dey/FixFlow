@@ -4,10 +4,9 @@
 // with its own owner, so a tampered `target` gains nothing.
 import { cookies } from "next/headers";
 import { clientIp } from "@/lib/client-ip";
-import { OPEN_STATUSES } from "@/lib/constants";
 import { db } from "@/lib/db";
 import { guard, UserError } from "@/lib/errors";
-import { emitJobChanged } from "@/lib/notify";
+import { appUrl } from "@/lib/notify";
 import { confirmCode, requestCode } from "@/lib/otp";
 import { normalizePhone, samePhone } from "@/lib/phone";
 import { forgetPhones, rememberPhone } from "@/lib/phone-session";
@@ -34,7 +33,7 @@ async function phoneFor(target: PhoneTarget, typed: string): Promise<string> {
   }
   if (target.kind === "device") {
     if (!/^FX-[A-Z0-9]{8}$/.test(target.code)) throw new UserError("That appliance was not found.");
-    rateLimit(`passport:${target.code}:${await clientIp()}`, 12, 15 * 60_000);
+    await rateLimit(`passport:${target.code}:${await clientIp()}`, 12, 15 * 60_000);
     const device = await db.device.findUnique({
       where: { code: target.code },
       select: { customer: { select: { phone: true } } },
@@ -48,7 +47,7 @@ async function phoneFor(target: PhoneTarget, typed: string): Promise<string> {
 export async function sendPhoneCode(target: PhoneTarget, _: PhoneState, form: FormData): Promise<PhoneState> {
   let result: { id: string; phone: string; demoCode?: string } | undefined;
   const state = await guard(async () => {
-    rateLimit(`otp:${await clientIp()}`, 15, 10 * 60_000);
+    await rateLimit(`otp:${await clientIp()}`, 15, 10 * 60_000);
     const jar = await cookies();
     result = await requestCode(await phoneFor(target, String(form.get("phone") ?? "")), {
       source: target.kind === "job" ? "link" : "public",
@@ -57,7 +56,7 @@ export async function sendPhoneCode(target: PhoneTarget, _: PhoneState, form: Fo
     jar.set(CODE_COOKIE, result.id, {
       httpOnly: true,
       sameSite: "lax",
-      secure: (process.env.APP_URL ?? "").startsWith("https://"),
+      secure: appUrl().startsWith("https://"),
       path: "/",
       maxAge: 600,
     });
@@ -69,7 +68,7 @@ export async function sendPhoneCode(target: PhoneTarget, _: PhoneState, form: Fo
 
 export async function checkPhoneCode(target: PhoneTarget, _: PhoneState, form: FormData): Promise<PhoneState> {
   return guard(async () => {
-    rateLimit(`otp-check:${await clientIp()}`, 30, 10 * 60_000);
+    await rateLimit(`otp-check:${await clientIp()}`, 30, 10 * 60_000);
     const phone = await confirmCode(
       await phoneFor(target, String(form.get("phone") ?? "")),
       String(form.get("code") ?? ""),
@@ -85,18 +84,6 @@ export async function checkPhoneCode(target: PhoneTarget, _: PhoneState, form: F
       const owner = await db.user.findFirst({ where, select: { id: true, phone: true } });
       if (owner && normalizePhone(owner.phone) === phone) {
         await db.user.update({ where: { id: owner.id }, data: { phoneVerifiedAt: new Date() } });
-        // Refresh the open screens that show this customer as unverified.
-        const jobs = await db.job.findMany({
-          where: {
-            customerId: owner.id,
-            OR: [
-              { status: { in: OPEN_STATUSES } },
-              ...(target.kind === "job" ? [{ trackToken: target.token }] : []),
-            ],
-          },
-          select: { id: true, trackToken: true, technicianId: true },
-        });
-        for (const job of jobs) emitJobChanged(job);
       }
     }
     return "Phone verified.";

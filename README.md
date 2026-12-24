@@ -114,6 +114,7 @@ Use three separate sessions so the logins do not replace each other: your normal
 | `npm run build` | Production build |
 | `npm start` | Run the production build |
 | `npm run seed` | Add demo data (does nothing if it already exists) |
+| `npm run create-admin:live` | Create the owner account in the live database named in `.env.live` |
 | `npm test` | Job workflow and phone verification tests on temporary databases |
 | `npm run test:otp` | Phone verification tests only |
 | `npm run test:e2e` | Browser tests of the whole app in production mode |
@@ -126,7 +127,8 @@ Each test run starts its own temporary PostgreSQL, builds it from the migrations
 ## Project structure
 
 ```
-server.mjs              Next.js and Socket.IO on one port
+server.mjs              Own server for your computer or a normal host (Vercel does not use it)
+vercel.json             Vercel settings (Singapore region, next to the database)
 prisma/
   schema.prisma         Database models (money is stored as integer paise)
   migrations/           SQL that builds the database
@@ -146,25 +148,55 @@ src/
     login/              Sign in
     admin/              Jobs, technicians, QR labels, analytics, outbox
     tech/               Technician's jobs
-    api/                Uploaded files and PDF invoices / reports
-  components/           Shared UI, forms, live refresh
+    api/                Files, upload permits, live updates, PDF invoices / reports
+  components/           Shared UI, forms, live updates
   lib/
     workflow.ts         Every job state change and business rule
     auth.ts             Login cookie and roles
     pdf.ts              Invoice and service report
-    notify.ts           Email log and live update events
+    notify.ts           Email log and the site address
+    live.ts             Fingerprints that tell open pages when to refresh
     uploads.ts          Photo and video checks and storage
 uploads/                Customer photos and videos (created at run time)
 ```
 
 ## Deployment
 
-- **Use a host that keeps a Node process running** (Render, Railway, Fly.io or a VPS). Socket.IO needs a long-running server, so Vercel's serverless hosting does not fit. Build with `npm run build` and run with `npm start`.
-- **Database:** set `DATABASE_URL` to the Neon address and run `npx prisma migrate deploy` on each release. Host the app close to the database (for `ap-southeast-1`, Singapore), or pages feel slow. After changing `schema.prisma`, make a migration with `npx prisma migrate dev` against a local database.
-- **Store uploads in cloud storage** (for example S3 or Cloudflare R2), or at least on a persistent disk that is backed up. Files are currently written to `./uploads`.
-- Set a new `SESSION_SECRET` and an `https://` `APP_URL` (this also marks the cookies secure), and fill in the SMTP settings.
-- **Behind a reverse proxy or a hosting platform's load balancer, set `TRUST_PROXY="1"`.** Without it every visitor seems to come from the proxy and they all share one rate limit, for example 15 phone codes in 10 minutes and 30 sign-ins in 5 minutes for the whole shop. FixFlow takes the last address in `X-Forwarded-For`, so it expects exactly one proxy that adds it. If the proxy runs on the same machine, also set `HOST="127.0.0.1"`, or people can go around it and send any address they like.
+### Vercel (how the live site runs)
+
+The Vercel project is `fixflow`, with a private Blob store for photos and videos, and its functions in Singapore (`sin1`) next to the database.
+
+- **Live updates** need no running server: each open page asks `/api/live` every 4 seconds (every 20 after five quiet minutes) and reloads its data when something changed.
+- **Uploads** go from the browser straight to private storage, because Vercel limits a request to 4.5 MB. Files are only shown through `/api/files/…`, which checks who is asking.
+- **Attempt limits and phone codes** are counted in the database, so they hold across all of Vercel's servers.
+
+Settings on Vercel (Production): `DATABASE_URL` (the *pooled* Neon address of the live database, with `&pgbouncer=true&connect_timeout=15`), `SESSION_SECRET`, `BLOB_READ_WRITE_TOKEN` (added with the Blob store), and `APP_URL` if you use your own domain. Add `SMTP_*` to send email and `TWILIO_*` or `SMS_WEBHOOK_URL` to send phone codes, then deploy again.
+
+Release:
+
+```powershell
+npx prisma migrate deploy   # only after a schema change, with DATABASE_URL set to the direct address of the live database
+vercel --prod
+```
+
+The project is also connected to the GitHub repository, so a push to `main` deploys it too.
+
+The live database has no demo accounts. Create the owner once, from your computer (`.env.live` holds the live `DATABASE_URL` and is never committed or uploaded):
+
+```powershell
+npm run create-admin:live
+```
+
+Vercel's free Hobby plan is for personal, non-commercial use. A real shop needs the Pro plan.
+
+### Your own server
+
+- Build with `npm run build` and run with `npm start`. Photos are then saved in `./uploads`, so back that folder up.
+- Set `DATABASE_URL`, a new `SESSION_SECRET` and an `https://` `APP_URL` (this also marks the cookies secure), and run `npx prisma migrate deploy` on each release.
+- **Behind a reverse proxy, set `TRUST_PROXY="1"`.** Without it every visitor seems to come from the proxy and they all share one rate limit, for example 15 phone codes in 10 minutes and 30 sign-ins in 5 minutes for the whole shop. FixFlow takes the last address in `X-Forwarded-For`, so it expects exactly one proxy that adds it. If the proxy runs on the same machine, also set `HOST="127.0.0.1"`, or people can go around it and send any address they like.
 - Request bodies over 200 KB, and chunked ones, are refused. The exception is the pages with file uploads, and only for a visitor with a valid cookie: an owner sign-in for `/admin/jobs/new`, a technician sign-in for `/tech/jobs/…`, a sign-in or a verified phone for `/request` and `/d/…`. Let the proxy accept up to 60 MB there and pass `Content-Length` through.
-- **Do not seed demo accounts on a live system.** Create the real owner account with `npm run create-admin`.
-- The sign-in and booking rate limits are kept in memory, so they apply to a single server instance.
-- Set up the SMS gateway for phone codes and send one to your own phone before opening to customers.
+
+### Before real customers
+
+- **Do not seed demo accounts on a live system.**
+- Set up the SMS gateway for phone codes and send one to your own phone. Until then customers cannot book or approve online; the owner can still enter jobs.

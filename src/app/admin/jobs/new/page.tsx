@@ -5,6 +5,7 @@ import { FileField } from "@/app/request/file-field";
 import { requireRole } from "@/lib/auth";
 import { CATEGORIES } from "@/lib/constants";
 import { createJobForCaller } from "./actions";
+import { cloudUploads } from "@/lib/uploads";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "New job — FixFlow" };
@@ -23,7 +24,7 @@ export default async function NewJobPage() {
       </p>
 
       <div data-testid="new-job-form">
-        <ActionForm action={createJobForCaller} className="mt-5 space-y-4">
+        <ActionForm action={createJobForCaller} directUpload={cloudUploads()} className="mt-5 space-y-4">
           <fieldset className="card space-y-4">
             <legend className="sr-only">Customer</legend>
             <h2 className="h2">Customer</h2>

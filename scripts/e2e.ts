@@ -17,7 +17,6 @@ import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import type { PrismaClient } from "@prisma/client";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
-import { io, type Socket } from "socket.io-client";
 import { startPostgres } from "./postgres";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -169,10 +168,6 @@ async function actor(who: string, options: BrowserContextOptions = {}): Promise<
   context.setDefaultTimeout(15_000);
   context.setDefaultNavigationTimeout(30_000);
   const signals = { watch: 0, ready: 0 };
-  const scan = (data: string) => {
-    if (data.includes('42["watch"')) signals.watch++;
-    if (data.includes('42["ready"')) signals.ready++;
-  };
   context.on("page", (page) => {
     openPages.set(page, who);
     const note = (text: string) => {
@@ -185,15 +180,12 @@ async function actor(who: string, options: BrowserContextOptions = {}): Promise<
     page.on("console", (m) => {
       if (m.type() === "error" && !ignoredPages.has(page)) consoleErrors.add(`${who}: ${m.text().slice(0, 200)} ${m.location().url}`);
     });
-    page.on("websocket", (ws) => {
-      ws.on("framesent", (f) => scan(String(f.payload)));
-      ws.on("framereceived", (f) => scan(String(f.payload)));
-    });
-    page.on("request", (r) => {
-      if (r.url().includes("/socket.io/") && r.method() === "POST") scan(r.postData() ?? "");
-    });
-    page.on("response", async (r) => {
-      if (r.url().includes("/socket.io/") && r.request().method() === "GET") scan(await r.text().catch(() => ""));
+    // Live updates: each look at the fingerprint. "watch" is a customer page, "ready" is any page.
+    page.on("response", (r) => {
+      const url = new URL(r.url());
+      if (url.pathname !== "/api/live" || !r.ok()) return;
+      signals.ready++;
+      if (url.searchParams.has("t")) signals.watch++;
     });
   });
   return { context, page: await context.newPage(), signals };
@@ -440,6 +432,9 @@ const env: NodeJS.ProcessEnv = {
   SMS_COUNTRY_CODES: "",
   TRUST_PROXY: "",
   HOST: "",
+  BLOB_READ_WRITE_TOKEN: "",
+  UPLOADS: "",
+  VERCEL: "",
 };
 delete env.NODE_ENV;
 
@@ -1586,38 +1581,32 @@ async function run() {
     });
   });
 
-  await scenario("Live update rooms", fix.completed, async () => {
-    await check("a socket follows one job at a time and ignores junk", async () => {
-      const open: Socket[] = [];
-      const listener = async (...watch: unknown[]) => {
-        const socket = io(BASE, { transports: ["websocket"], forceNew: true });
-        open.push(socket);
-        const got = { changed: 0 };
-        socket.on("changed", () => got.changed++);
-        await new Promise<void>((resolve) => socket.once("ready", () => resolve()));
-        for (const value of watch) socket.emit("watch", value);
-        return { socket, got };
+  await scenario("Live update fingerprints", fix.completed, async () => {
+    await check("a link shows only that job's fingerprint and it changes with the job", async () => {
+      const look = async (context: BrowserContext | null, query: string) => {
+        const url = `${BASE}/api/live${query}`;
+        const res = context ? await context.request.get(url) : await fetch(url);
+        const status = typeof res.status === "function" ? res.status() : res.status;
+        return { status, v: status === 200 ? ((await res.json()) as { v: string }).v : "" };
       };
-      try {
-        const follower = await listener(fix.token);
-        const moved = await listener(fix.token, "A".repeat(24));
-        const junk = await listener("staff", 7, null, { token: fix.token }, [fix.token], `${fix.token}x`, "x".repeat(100_000));
-        await sleep(300);
-        await visit(admin.page, fix.adminJob!);
-        const method = admin.page.locator('select[name="method"]');
-        await method.selectOption("CASH");
-        await admin.page.getByRole("button", { name: "Mark paid" }).click();
-        await until(() => follower.got.changed > 0, "the follower to be told");
-        await sleep(300);
-        assert.equal(moved.got.changed, 0, "a socket that moved to another job still gets the first one");
-        assert.equal(junk.got.changed, 0);
-        assert.ok(junk.socket.connected);
-      } finally {
-        open.forEach((s) => s.disconnect());
-      }
+      const mine = `?t=${fix.token}`;
+      for (const query of ["", "?t=", `?t=${"A".repeat(24)}`, `?t=${fix.token}x`, "?t=staff", `?t=${"x".repeat(8000)}`])
+        assert.equal((await look(null, query)).status, 404, `a stranger asking ${query.slice(0, 40) || "for everything"}`);
+      const other = await (await db()).job.findFirstOrThrow({ where: { trackToken: { not: fix.token } } });
+      const before = await look(null, mine);
+      const office = await look(admin.context, "");
+      const elsewhere = await look(null, `?t=${other.trackToken}`);
+      assert.deepEqual([before.status, office.status, elsewhere.status], [200, 200, 200]);
+      assert.equal((await look(null, mine)).v, before.v, "the fingerprint must not change by itself");
+
+      await visit(admin.page, fix.adminJob!);
+      await admin.page.locator('select[name="method"]').selectOption("CASH");
+      await admin.page.getByRole("button", { name: "Mark paid" }).click();
+      await until(async () => (await look(null, mine)).v !== before.v, "the fingerprint of the paid job to change");
+      assert.notEqual((await look(admin.context, "")).v, office.v, "the office must be told too");
+      assert.equal((await look(null, `?t=${other.trackToken}`)).v, elsewhere.v, "another job must not change");
     });
   });
-
   await scenario("Production start-up rules (restarts the server)", true, async () => {
     await check("production refuses a missing, short or placeholder SESSION_SECRET", async () => {
       await refusesToStart("");

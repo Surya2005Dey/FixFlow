@@ -59,7 +59,7 @@ A warranty claim goes from NEW straight to ASSIGNED (no quote). A job can be can
 | Style | Tailwind CSS | Fast, mobile first |
 | Database | Prisma + PostgreSQL (Neon) | Hosted with backups; a local copy runs from `npm run db:local` |
 | Login | Signed HTTP-only cookie, bcrypt passwords | Small and easy to read |
-| Live updates | Socket.IO on a small custom server | Status changes appear without reload |
+| Live updates | Open pages ask for changes every few seconds | Status changes appear without reload, also on Vercel |
 | Documents | pdf-lib | Invoice and full service report |
 | Email | Nodemailer (only logged until SMTP is set) | Works without any account |
 | QR | qrcode | Appliance passport and UPI payment |
@@ -76,8 +76,7 @@ A warranty claim goes from NEW straight to ASSIGNED (no quote). A job can be can
 
 ## 7. Before real customers use it
 
-- Host on a server that keeps a Node process running (Render, Railway, a VPS). Socket.IO needs this; Vercel's serverless hosting does not fit.
-- Store uploads in cloud storage.
+- Hosted on Vercel with photos in private cloud storage (see the README).
 - Set a new `SESSION_SECRET`, delete the demo accounts, add HTTPS.
 - Add phone/email verification.
 

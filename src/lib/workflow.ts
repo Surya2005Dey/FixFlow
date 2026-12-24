@@ -5,7 +5,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { db } from "./db";
 import { UserError } from "./errors";
 import { CANCELLABLE, CATEGORIES, OPEN_STATUSES, PAYMENT_METHODS, jobRef, money } from "./constants";
-import { appUrl, emitJobChanged, sendEmail } from "./notify";
+import { appUrl, sendEmail } from "./notify";
 import { normalizePhone, samePhone } from "./phone";
 
 const MAX_CODE_ATTEMPTS = 5;
@@ -36,11 +36,10 @@ type LoadedJob = Awaited<ReturnType<typeof loadJob>>;
 const pendingQuote = (job: LoadedJob) => job.quotes.find((q) => q.status === "SENT");
 const approvedQuote = (job: LoadedJob) => job.quotes.find((q) => q.status === "APPROVED");
 
-/** Records the timeline entry, pushes a live update and optionally emails the customer. */
+/** Records the timeline entry (open pages notice it) and optionally emails the customer. */
 async function record(jobId: string, actor: string, message: string, mail?: string) {
   await db.jobEvent.create({ data: { jobId, actor, message } });
   const job = await loadJob({ id: jobId });
-  emitJobChanged(job);
   if (mail) {
     await sendEmail(
       job.customer.email,
@@ -344,7 +343,6 @@ export async function assignTechnician(jobId: string, technicianId: string, acto
     status: "ASSIGNED",
     ...(job.codeAttempts ? { codeAttempts: 0, startCode: newCode(), finishCode: newCode() } : {}),
   });
-  if (job.technicianId && job.technicianId !== tech.id) emitJobChanged(job); // tell the previous technician
   await record(jobId, actor, `Assigned to ${tech.name}`, `${tech.name} (${tech.phone}) is assigned to your request.`);
   await sendEmail(
     tech.email,
@@ -359,7 +357,6 @@ export async function declineWarranty(jobId: string, actor: string) {
     throw new UserError("Warranty cannot be changed now.");
   // Unassign: the job goes back to quoting and is assigned again after approval.
   await transition(job, { isWarrantyClaim: false, status: "NEW", technicianId: null });
-  emitJobChanged(job); // tell the technician who had it
   await record(
     jobId,
     actor,
@@ -508,7 +505,6 @@ export async function abortVisit(jobId: string, actor: string, reason: string) {
     startCode: newCode(),
     finishCode: newCode(),
   });
-  emitJobChanged(job); // tell the technician who had it
   await record(jobId, actor, `Visit stopped: ${why}`, "The visit was stopped. We will arrange another technician.");
 }
 

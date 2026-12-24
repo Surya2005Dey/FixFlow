@@ -63,7 +63,7 @@ function newPassword(form: FormData) {
 export async function resetPassword(token: string, _: ActionState, form: FormData): Promise<ActionState> {
   return guard(async () => {
     await requireJobPhone(token);
-    rateLimit(`account:${token}`, 5, 10 * 60_000);
+    await rateLimit(`account:${token}`, 5, 10 * 60_000);
     const password = newPassword(form);
     const job = await db.job.findUnique({ where: { trackToken: token }, include: { customer: true } });
     if (!job) throw new UserError("This request was not found.");
@@ -79,7 +79,7 @@ export async function resetPassword(token: string, _: ActionState, form: FormDat
 export async function createAccount(token: string, _: ActionState, form: FormData): Promise<ActionState> {
   return guard(async () => {
     await requireJobPhone(token);
-    rateLimit(`account:${token}`, 5, 10 * 60_000);
+    await rateLimit(`account:${token}`, 5, 10 * 60_000);
     const password = newPassword(form);
 
     const job = await db.job.findUnique({ where: { trackToken: token }, include: { customer: true } });

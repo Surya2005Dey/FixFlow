@@ -8,6 +8,7 @@ import { formatDate, jobRef } from "@/lib/constants";
 import { db } from "@/lib/db";
 import { finishJob, onTheWay, startJob } from "./actions";
 import { PartsRows } from "./parts-rows";
+import { cloudUploads } from "@/lib/uploads";
 
 export const dynamic = "force-dynamic";
 
@@ -192,7 +193,7 @@ export default async function TechJob({
       {job.status === "IN_PROGRESS" && (
         <section key="finish" className="card">
           <h2 className="h2 mb-3">Completion report</h2>
-          <ActionForm action={finishJob.bind(null, job.id)} className="space-y-4">
+          <ActionForm action={finishJob.bind(null, job.id)} directUpload={cloudUploads()} className="space-y-4">
             <div>
               <label className="label" htmlFor="work">
                 Work performed

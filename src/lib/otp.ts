@@ -3,6 +3,7 @@ import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto"
 import { db } from "./db";
 import { UserError } from "./errors";
 import { normalizePhone, samePhone } from "./phone";
+import { sessionSecret } from "./secret";
 import { sendSms, smsConfigured, smsDemoMode } from "./sms";
 
 export const CODE_MINUTES = 5;
@@ -18,9 +19,7 @@ export const MAX_KNOWN_PER_HOUR = 600;
 export type CodeSource = "public" | "link";
 
 function hash(phone: string, code: string) {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret) throw new Error("SESSION_SECRET is not set.");
-  return createHmac("sha256", secret).update(`otp:${phone}:${code}`).digest("hex");
+  return createHmac("sha256", sessionSecret()).update(`otp:${phone}:${code}`).digest("hex");
 }
 
 const allowedCountry = (phone: string) =>
@@ -34,13 +33,6 @@ async function isCustomer(phone: string) {
   return rows.some((u) => samePhone(u.phone, phone));
 }
 
-// Requests are handled one at a time so parallel calls cannot slip past the limits.
-let queue: Promise<unknown> = Promise.resolve();
-function inTurn<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn);
-  queue = run.catch(() => {});
-  return run;
-}
 
 /**
  * Sends a fresh code. `replaces` is the id of the code this same visitor asked for before; codes
@@ -58,23 +50,25 @@ export async function requestCode(
     throw new UserError("Phone verification is not set up yet. Please call the shop.");
   const known = await isCustomer(phone);
 
-  const { id, code } = await inTurn(async () => {
+  // Requests are handled one at a time, across all servers, so parallel calls cannot pass the limits.
+  const { id, code } = await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('phone-code'))`;
     const hourAgo = new Date(Date.now() - 3_600_000);
-    const recent = await db.phoneCode.findMany({
+    const recent = await tx.phoneCode.findMany({
       where: { phone, source, createdAt: { gt: hourAgo } },
       orderBy: { createdAt: "desc" },
     });
     if (recent[0] && Date.now() - recent[0].createdAt.getTime() < RESEND_SECONDS * 1000)
       throw new UserError(`A code was just sent. Wait ${RESEND_SECONDS} seconds before asking again.`);
     if (recent.length >= MAX_PER_HOUR) throw new UserError("Too many codes for this number. Try again in an hour.");
-    const total = await db.phoneCode.count({ where: { known, createdAt: { gt: hourAgo } } });
+    const total = await tx.phoneCode.count({ where: { known, createdAt: { gt: hourAgo } } });
     if (total >= (known ? MAX_KNOWN_PER_HOUR : MAX_NEW_PER_HOUR))
       throw new UserError("Verification is busy. Please try again later.");
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     if (replaces)
-      await db.phoneCode.updateMany({ where: { id: replaces, phone, consumedAt: null }, data: { consumedAt: new Date() } });
-    const row = await db.phoneCode.create({
+      await tx.phoneCode.updateMany({ where: { id: replaces, phone, consumedAt: null }, data: { consumedAt: new Date() } });
+    const row = await tx.phoneCode.create({
       data: {
         id: randomUUID(), // held in a cookie, so it must not be guessable
         phone,

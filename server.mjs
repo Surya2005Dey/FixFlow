@@ -1,8 +1,7 @@
-// Custom server: runs Next.js and Socket.IO on one port.
+// Own server for your computer or a normal host. Vercel does not use this file.
 import { createServer } from "node:http";
 import nextEnv from "@next/env";
 import next from "next";
-import { Server } from "socket.io";
 import { jwtVerify } from "jose";
 import { PrismaClient } from "@prisma/client";
 
@@ -79,23 +78,6 @@ const server = createServer(async (req, res) => {
   }
   handle(req, res);
 });
-const io = new Server(server);
-
-// Events carry no private data: clients only learn that they should refresh.
-io.on("connection", async (socket) => {
-  const session = await sessionFrom(socket.handshake.headers.cookie);
-  if (session?.role === "ADMIN") socket.join("staff");
-  if (session?.role === "TECHNICIAN") socket.join(`tech:${session.uid}`);
-  socket.on("watch", (token) => {
-    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(token)) return;
-    for (const room of socket.rooms) if (room.startsWith("job:")) socket.leave(room); // one job per tab
-    socket.join(`job:${token}`);
-  });
-  socket.emit("ready");
-});
-
-globalThis.__fixflowIo = io;
-
 server.listen(port, host, () => {
   console.log(`> FixFlow ready on http://localhost:${port} (${dev ? "development" : "production"})`);
 });

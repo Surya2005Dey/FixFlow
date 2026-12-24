@@ -3,14 +3,14 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
+import { appUrl } from "./notify";
+import { sessionSecret } from "./secret";
 
 export type Role = "ADMIN" | "TECHNICIAN" | "CUSTOMER";
 const COOKIE = "ff_session";
 
 function key() {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret) throw new Error("SESSION_SECRET is not set. Copy .env.example to .env.");
-  return new TextEncoder().encode(secret);
+  return new TextEncoder().encode(sessionSecret());
 }
 
 export const homeFor = (role: string) => (role === "ADMIN" ? "/admin" : role === "TECHNICIAN" ? "/tech" : "/my");
@@ -25,7 +25,7 @@ export async function createSession(user: { id: string; role: string }) {
     httpOnly: true,
     sameSite: "lax",
     // Set APP_URL to https://… in production to mark the cookie secure.
-    secure: (process.env.APP_URL ?? "").startsWith("https://"),
+    secure: appUrl().startsWith("https://"),
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   });

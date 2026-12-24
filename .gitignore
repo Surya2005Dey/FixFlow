@@ -6,9 +6,11 @@ next-env.d.ts
 prisma/*.db
 prisma/*.db-*
 prisma/local-pg/
-uploads/
+/uploads/
 .env.*
 !.env.example
 .claude/settings.local.json
 *.log
 *.pem
+
+.vercel

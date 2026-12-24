@@ -3,7 +3,6 @@
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { guard, UserError, type ActionState } from "@/lib/errors";
-import { emitJobChanged } from "@/lib/notify";
 import { hasProven } from "@/lib/phone-session";
 import { rateLimit } from "@/lib/rate-limit";
 import { readFiles, saveFiles } from "@/lib/uploads";
@@ -26,12 +25,12 @@ export async function reportProblem(code: string, _: ActionState, form: FormData
     if (!(await hasProven(device.customer.phone)))
       throw new UserError("Verify the phone number registered for this appliance first.");
     const text = (name: string) => String(form.get(name) ?? "");
-    rateLimit(`request:${device.customer.phone}`, 5, 60 * 60_000);
+    await rateLimit(`request:${device.customer.phone}`, 5, 60 * 60_000);
 
     const previous = device.jobs[0];
     if (!previous) throw new UserError("We have no address for this appliance. Please use “Book a repair” instead.");
 
-    const files = readFiles(form);
+    const files = await readFiles(form);
     const job = await flow.createRequest({
       deviceId: device.id,
       title: text("title"),
@@ -43,7 +42,6 @@ export async function reportProblem(code: string, _: ActionState, form: FormData
     });
     if (files.length) {
       await saveFiles(job.id, files, "PROBLEM");
-      emitJobChanged(job);
     }
     redirect(`/t/${job.trackToken}`);
   });

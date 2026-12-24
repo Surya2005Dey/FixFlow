@@ -188,6 +188,15 @@ model PhoneCode {
   @@index([phone, createdAt])
 }
 
+/// Attempt counters for rate limits. Shared by every server instance.
+model RateLimit {
+  key     String   @id // hash of what is being limited, never the raw text
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
 model EmailLog {
   id        String   @id @default(cuid())
   to        String

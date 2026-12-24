@@ -1,0 +1,12 @@
+# Never upload local settings, secrets or data.
+.env
+.env.*
+/uploads
+prisma/local-pg
+prisma/*.db
+prisma/*.db-*
+.claude
+node_modules
+.next
+*.log
+*.pem

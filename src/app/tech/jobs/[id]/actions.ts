@@ -3,9 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
-import { db } from "@/lib/db";
 import { guard, UserError, type ActionState } from "@/lib/errors";
-import { emitJobChanged } from "@/lib/notify";
 import { readFiles, saveFiles } from "@/lib/uploads";
 import * as flow from "@/lib/workflow";
 
@@ -54,7 +52,7 @@ export async function finishJob(jobId: string, _: ActionState, form: FormData): 
   const user = await requireRole("TECHNICIAN");
   return guard(async () => {
     // Validate everything that can fail before the job is closed.
-    const files = readFiles(form);
+    const files = await readFiles(form);
     const parts = readParts(form);
 
     await flow.completeWork(jobId, user.id, {
@@ -73,12 +71,6 @@ export async function finishJob(jobId: string, _: ActionState, form: FormData): 
         console.error("Saving after-repair files failed:", e);
         photosFailed = true;
       }
-      // The token stays on the server: it only names the live-update room.
-      const job = await db.job.findUnique({
-        where: { id: jobId },
-        select: { id: true, trackToken: true, technicianId: true },
-      });
-      if (job) emitJobChanged(job);
     }
     refresh(jobId);
     if (photosFailed) redirect(`/tech/jobs/${jobId}?photos=failed`);

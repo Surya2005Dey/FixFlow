@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { clientIp } from "@/lib/client-ip";
 import { db } from "@/lib/db";
 import { guard, UserError, type ActionState } from "@/lib/errors";
-import { emitJobChanged } from "@/lib/notify";
 import { verifiedPhones } from "@/lib/phone-session";
 import { rateLimit } from "@/lib/rate-limit";
 import { readFiles, saveFiles } from "@/lib/uploads";
@@ -17,12 +16,12 @@ export async function bookRepair(_: ActionState, form: FormData): Promise<Action
     const { customer, phone } = await bookingIdentity();
     if (!phone) throw new UserError("Verify your mobile number first.");
     // Limits follow the proven number and the address, and a last cap covers everyone together.
-    rateLimit(`request:${phone}`, 5, 60 * 60_000);
-    rateLimit(`request-ip:${await clientIp()}`, 20, 60 * 60_000);
-    rateLimit("request:all", 100, 10 * 60_000);
+    await rateLimit(`request:${phone}`, 5, 60 * 60_000);
+    await rateLimit(`request-ip:${await clientIp()}`, 20, 60 * 60_000);
+    await rateLimit("request:all", 100, 10 * 60_000);
 
     const text = (name: string) => String(form.get(name) ?? "");
-    const files = readFiles(form);
+    const files = await readFiles(form);
     const job = await flow.createRequest({
       ...(customer
         ? { customerId: customer.id }
@@ -43,7 +42,6 @@ export async function bookRepair(_: ActionState, form: FormData): Promise<Action
       await db.user.update({ where: { id: customer.id }, data: { phoneVerifiedAt: new Date() } });
     if (files.length) {
       await saveFiles(job.id, files, "PROBLEM");
-      emitJobChanged(job);
     }
     redirect(`/t/${job.trackToken}`);
   });

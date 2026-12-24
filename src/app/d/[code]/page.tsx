@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { hasProven } from "@/lib/phone-session";
 import { FileField } from "../../request/file-field";
 import { reportProblem } from "./actions";
+import { cloudUploads } from "@/lib/uploads";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -136,7 +137,7 @@ export default async function PassportPage({ params }: { params: Promise<{ code:
                   : "We will use the address from the last visit."}
               </p>
               <div data-testid="report-form">
-                <ActionForm action={reportProblem.bind(null, device.code)} className="mt-4 space-y-4">
+                <ActionForm action={reportProblem.bind(null, device.code)} directUpload={cloudUploads()} className="mt-4 space-y-4">
                   <label className="block">
                     <span className="label">Problem in a few words</span>
                     <input className="input" name="title" required maxLength={120} />

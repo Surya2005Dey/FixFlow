@@ -8,6 +8,7 @@ import { verifiedPhones } from "@/lib/phone-session";
 import { bookRepair } from "./actions";
 import { bookingIdentity } from "./booking-identity";
 import { FileField } from "./file-field";
+import { cloudUploads } from "@/lib/uploads";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Book a repair — FixFlow" };
@@ -74,7 +75,7 @@ export default async function RequestPage({
       </section>
 
       <div data-testid="booking-form">
-        <ActionForm action={bookRepair} className="mt-4 space-y-4">
+        <ActionForm action={bookRepair} directUpload={cloudUploads()} className="mt-4 space-y-4">
           <fieldset className="card space-y-4">
             <legend className="sr-only">What needs repair</legend>
             <h2 className="h2">What needs repair?</h2>

@@ -11,9 +11,9 @@ export async function login(_: ActionState, form: FormData): Promise<ActionState
     const email = String(form.get("email") ?? "").trim().toLowerCase();
     if (email.length > 200) throw new UserError("Wrong email or password.");
     const ip = await clientIp();
-    rateLimit(`login-ip:${ip}`, 30, 5 * 60_000);
-    rateLimit(`login:${ip}:${email}`, 8, 5 * 60_000);
-    rateLimit(`login-all:${email}`, 60, 15 * 60_000);
+    await rateLimit(`login-ip:${ip}`, 30, 5 * 60_000);
+    await rateLimit(`login:${ip}:${email}`, 8, 5 * 60_000);
+    await rateLimit(`login-all:${email}`, 60, 15 * 60_000);
     const user = await verifyLogin(email, String(form.get("password") ?? ""));
     if (!user) throw new UserError("Wrong email or password.");
     await createSession(user);
