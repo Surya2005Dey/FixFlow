@@ -1,5 +1,5 @@
 // Tests of the phone verification core (src/lib/otp.ts, sms.ts, phone.ts).  Run: npm run test:otp
-// Uses its own throwaway database (prisma/otp-test.db) and a local stand-in SMS gateway, so no
+// Uses its own throwaway PostgreSQL and a local stand-in SMS gateway, so no
 // real message is ever sent. The Prisma client must already be generated (npm run setup).
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
@@ -8,17 +8,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startPostgres } from "./postgres";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const removeTestDb = () => {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    rmSync(path.join(root, "prisma", `otp-test.db${suffix}`), { force: true });
-  }
-};
 
 // Set these BEFORE Prisma or the lib modules load. Variables are emptied rather than deleted
 // because Prisma reads .env on import and would fill in a missing variable again.
-process.env.DATABASE_URL = "file:./otp-test.db";
+const postgres = await startPostgres();
+process.env.DATABASE_URL = postgres.url;
 process.env.SESSION_SECRET = "otp-test-secret-not-used-anywhere-else";
 process.env.TWILIO_ACCOUNT_SID = "";
 process.env.SMS_WEBHOOK_URL = "";
@@ -39,8 +36,7 @@ const gateway = createServer((req, res) => {
 await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
 const gatewayUrl = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/sms`;
 
-removeTestDb();
-execSync("npx prisma db push --skip-generate", { cwd: root, env: process.env, stdio: "pipe" });
+execSync("npx prisma migrate deploy", { cwd: root, env: process.env, stdio: "pipe" });
 
 const { db } = await import("../src/lib/db");
 const otp = await import("../src/lib/otp");
@@ -387,7 +383,7 @@ process.env.SMS_DEMO = "1";
 } finally {
   await db.$disconnect();
   gateway.close();
-  removeTestDb();
+  await postgres.stop();
 }
 
 if (failures.length) {

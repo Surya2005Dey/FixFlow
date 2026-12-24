@@ -57,7 +57,7 @@ A warranty claim goes from NEW straight to ASSIGNED (no quote). A job can be can
 |---|---|---|
 | App | Next.js (App Router) + TypeScript | One codebase for pages and server logic |
 | Style | Tailwind CSS | Fast, mobile first |
-| Database | Prisma + SQLite | Zero setup on your PC; can move to PostgreSQL |
+| Database | Prisma + PostgreSQL (Neon) | Hosted with backups; a local copy runs from `npm run db:local` |
 | Login | Signed HTTP-only cookie, bcrypt passwords | Small and easy to read |
 | Live updates | Socket.IO on a small custom server | Status changes appear without reload |
 | Documents | pdf-lib | Invoice and full service report |
@@ -77,7 +77,7 @@ A warranty claim goes from NEW straight to ASSIGNED (no quote). A job can be can
 ## 7. Before real customers use it
 
 - Host on a server that keeps a Node process running (Render, Railway, a VPS). Socket.IO needs this; Vercel's serverless hosting does not fit.
-- Move from SQLite to PostgreSQL and store uploads in cloud storage.
+- Store uploads in cloud storage.
 - Set a new `SESSION_SECRET`, delete the demo accounts, add HTTPS.
 - Add phone/email verification.
 

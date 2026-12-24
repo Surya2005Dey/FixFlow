@@ -43,7 +43,8 @@ function viewWhere(status: string): Prisma.JobWhereInput {
 
 function searchWhere(q: string): Prisma.JobWhereInput {
   if (!q) return {};
-  const or: Prisma.JobWhereInput[] = [{ title: { contains: q } }, { customer: { is: { name: { contains: q } } } }];
+  const match = { contains: q, mode: "insensitive" as const };
+  const or: Prisma.JobWhereInput[] = [{ title: match }, { customer: { is: { name: match } } }];
   const ref = q.match(/^(?:ff[-\s]?)?(\d{1,9})$/i);
   if (ref) or.push({ number: Number(ref[1]) });
   return { OR: or };

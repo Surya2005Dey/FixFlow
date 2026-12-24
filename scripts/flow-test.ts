@@ -1,26 +1,22 @@
 // End-to-end test of src/lib/workflow.ts.  Run: npx tsx scripts/flow-test.ts
-// It uses its own throwaway database (prisma/test.db) and never touches prisma/dev.db.
+// It uses its own throwaway database (PostgreSQL) and never touches your own.
 // The Prisma client must already be generated (npm run setup).
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startPostgres } from "./postgres";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const removeTestDb = () => {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    rmSync(path.join(root, "prisma", `test.db${suffix}`), { force: true });
-  }
-};
 
 // Set these BEFORE Prisma or the lib modules load. SMTP_HOST is emptied rather than deleted
 // because Prisma reads .env on import and would fill in a missing variable again.
-process.env.DATABASE_URL = "file:./test.db";
+const postgres = await startPostgres();
+process.env.DATABASE_URL = postgres.url;
 process.env.SMTP_HOST = "";
 
-removeTestDb();
-execSync("npx prisma db push --skip-generate", { cwd: root, env: process.env, stdio: "pipe" });
+execSync("npx prisma migrate deploy", { cwd: root, env: process.env, stdio: "pipe" });
 
 const { db } = await import("../src/lib/db");
 const flow = await import("../src/lib/workflow");
@@ -400,13 +396,19 @@ try {
       await flow.startWork(job.id, amit.id, job.startCode);
       jobs.push(job);
     }
-    // One of these may be refused (invoice numbers can clash); it must then stay unfinished.
-    await Promise.allSettled(jobs.map((job) => flow.completeWork(job.id, amit.id, completion(job.finishCode))));
+    await Promise.all(jobs.map((job) => flow.completeWork(job.id, amit.id, completion(job.finishCode))));
+    const numbers = new Set<number>();
     for (const job of jobs) {
       const now = await load(job.id);
-      assert.equal(now.status === "COMPLETED", now.invoice !== null);
-      if (now.status !== "COMPLETED") assert.equal(now.parts.length, 0);
+      assert.equal(now.status, "COMPLETED");
+      numbers.add(now.invoice!.number);
     }
+    assert.equal(numbers.size, jobs.length, "two invoices share a number");
+  });
+
+  await test("bookings made at the same moment all get their own number", async () => {
+    const jobs = await Promise.all(Array.from({ length: 12 }, () => newRequest()));
+    assert.equal(new Set(jobs.map((j) => j.number)).size, jobs.length);
   });
 
   await test("resetting the try counter always brings new codes", async () => {
@@ -453,6 +455,30 @@ try {
     await refuses(() => flow.correctCustomerPhone(job.id, "9000000009", ADMIN), /verified/);
   });
 
+  await test("the owner is emailed about a customer request, not about their own", async () => {
+    const alerts = () => db.emailLog.findMany({ where: { to: "test.admin@example.test", subject: { startsWith: "New " } } });
+    const before = (await alerts()).length;
+    const job = await newRequest();
+    const after = await alerts();
+    assert.equal(after.length, before + 1);
+    const mail = after.find((e) => e.subject === `New request FF-${job.number}: AC not cooling`);
+    assert.ok(mail, "no alert with the job number");
+    for (const part of ["1 Lake View Road, Salt Lake", "+919830000000", `/admin/jobs/${job.id}`]) assert.ok(mail.body.includes(part), part);
+    for (const code of [job.trackToken, "startCode"]) assert.ok(!mail.body.includes(code), "the alert leaks the private link");
+    await flow.createRequest({
+      actor: ADMIN,
+      name: "Caller",
+      email: "",
+      emailOptional: true,
+      phone: "9830000001",
+      category: "AC",
+      title: "Booked by the owner",
+      description: "Phone call.",
+      address: "2 Lake View Road",
+    });
+    assert.equal((await alerts()).length, before + 1);
+  });
+
   await test("emails are only logged when SMTP is not set", async () => {
     const emails = await db.emailLog.findMany();
     assert.ok(emails.length > 0);
@@ -462,5 +488,5 @@ try {
   console.log(`\nAll ${passed} workflow tests passed.`);
 } finally {
   await db.$disconnect();
-  removeTestDb();
+  await postgres.stop();
 }

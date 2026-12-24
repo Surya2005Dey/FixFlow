@@ -19,15 +19,22 @@ A normal field-service app records jobs. FixFlow also proves them.
 
 The full idea and build plan are in [PLAN.md](PLAN.md).
 
+## Database
+
+FixFlow uses PostgreSQL through Prisma. Pick one, and put its address in `DATABASE_URL` in `.env`:
+
+- **Neon (hosted).** Sign in with `neon auth`, create a project (`neon projects create --name fixflow`), then copy the direct (not pooled) address from `neon connection-string`. Add `&connect_timeout=15`, because an idle database takes a moment to wake.
+- **On this computer.** Run `npm run db:local` in its own window and keep it open. It needs no account: PostgreSQL comes with `npm install`, keeps its data in `prisma/local-pg` and listens on port 5433. The address is the one already in `.env.example`.
+
 ## Setup (Windows PowerShell)
 
-You need Node.js 20.9 or newer.
+You need Node.js 20.9 or newer. With the local database, start `npm run db:local` in another window before `npm run setup`.
 
 ```powershell
 npm install
 Copy-Item .env.example .env
 notepad .env      # set SESSION_SECRET (32+ random characters); for local testing set SMS_DEMO="1"
-npm run setup     # generates the Prisma client, creates the database, adds demo data
+npm run setup     # generates the Prisma client, creates the tables, adds demo data
 npm run dev
 ```
 
@@ -43,18 +50,19 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 Set `HOST="0.0.0.0"` in `.env`, set `APP_URL` to the computer's network address (for example `http://192.168.1.20:3001`), restart, and open that address on a phone on the same Wi-Fi. `next.config.ts` then lets the development server answer on this computer's network addresses. Do not combine this with `SMS_DEMO="1"` on a network you do not trust: anyone who can reach the server can then verify any phone number.
 
-To start again with fresh demo data, stop the server, then:
+To start again with fresh demo data on the **local** database, stop the app and `npm run db:local`, then:
 
 ```powershell
-Remove-Item prisma\dev.db
-npm run setup
+Remove-Item -Recurse prisma\local-pg
 ```
+
+and run `npm run db:local` again.
 
 ### Settings in `.env`
 
 | Setting | Needed | Purpose |
 |---|---|---|
-| `DATABASE_URL` | Yes | SQLite file, `file:./dev.db` by default |
+| `DATABASE_URL` | Yes | PostgreSQL address (Neon or `npm run db:local`). It contains the password, so keep it only in `.env` |
 | `SESSION_SECRET` | Yes | Signs the login and verified-phone cookies and protects the phone codes. Production does not start if it is shorter than 32 characters or still begins with `change-me` |
 | `APP_URL` | Yes | Address used in emails, WhatsApp messages and QR codes. An `https://` address also marks the cookies secure |
 | `PORT` | No | Port of the server (3000 if unset; `.env.example` sets 3001) |
@@ -66,6 +74,8 @@ npm run setup
 | `SMS_COUNTRY_CODES` | No | Countries that may receive codes, comma separated. Only `+91` if unset, so a customer with a foreign number cannot verify |
 | `TRUST_PROXY` | No | `1` only behind a reverse proxy that adds the visitor's address to `X-Forwarded-For`. Otherwise leave it empty: the header is then ignored |
 | `SMTP_*` | No | Sends real email. Without it, emails are only logged in Admin > Outbox |
+
+Every new request from a customer emails all active owner accounts, at the address they sign in with, so create the owner with a real address (`npm run create-admin`) and fill in `SMTP_*`. Jobs the owner types in send no alert.
 
 ## Demo accounts
 
@@ -98,7 +108,8 @@ Use three separate sessions so the logins do not replace each other: your normal
 
 | Command | What it does |
 |---|---|
-| `npm run setup` | Generate the Prisma client, create the database and seed demo data |
+| `npm run setup` | Generate the Prisma client, apply the migrations and seed demo data |
+| `npm run db:local` | Run a PostgreSQL database on this computer |
 | `npm run dev` | Development server with live updates on port 3001 (`PORT` in `.env` changes it; update `APP_URL` to match) |
 | `npm run build` | Production build |
 | `npm start` | Run the production build |
@@ -108,7 +119,7 @@ Use three separate sessions so the logins do not replace each other: your normal
 | `npm run test:e2e` | Browser tests of the whole app in production mode |
 | `npm run typecheck` | TypeScript check |
 
-All tests use their own temporary databases, delete them afterwards and never touch your `dev.db`. Run `npm run setup` once before them.
+Each test run starts its own temporary PostgreSQL, builds it from the migrations and deletes it afterwards. Tests never touch your database. Run `npm install` and `npx prisma generate` once before them.
 
 `npm run test:e2e` needs Microsoft Edge (it downloads no browser) and a free port 3013, and takes about two minutes. Near the end it restarts its server to check the production settings. It builds the app, so do not run it while another build is running; `$env:E2E_SKIP_BUILD=1` reuses the last build. No real SMS or email is sent: codes go to a local stand-in gateway. It deletes only the files it uploaded.
 
@@ -118,11 +129,13 @@ All tests use their own temporary databases, delete them afterwards and never to
 server.mjs              Next.js and Socket.IO on one port
 prisma/
   schema.prisma         Database models (money is stored as integer paise)
+  migrations/           SQL that builds the database
   seed.ts               Demo accounts and jobs
 scripts/
   flow-test.ts          Workflow tests
   otp-test.ts           Phone verification tests
   e2e.ts                Browser tests
+  postgres.ts           PostgreSQL for the tests and db:local
 src/
   app/
     page.tsx            Home page
@@ -147,7 +160,7 @@ uploads/                Customer photos and videos (created at run time)
 ## Deployment
 
 - **Use a host that keeps a Node process running** (Render, Railway, Fly.io or a VPS). Socket.IO needs a long-running server, so Vercel's serverless hosting does not fit. Build with `npm run build` and run with `npm start`.
-- **Move from SQLite to PostgreSQL**: change `provider` in `prisma/schema.prisma` to `postgresql`, set `DATABASE_URL`, then run `npx prisma db push` (or set up Prisma migrations).
+- **Database:** set `DATABASE_URL` to the Neon address and run `npx prisma migrate deploy` on each release. Host the app close to the database (for `ap-southeast-1`, Singapore), or pages feel slow. After changing `schema.prisma`, make a migration with `npx prisma migrate dev` against a local database.
 - **Store uploads in cloud storage** (for example S3 or Cloudflare R2), or at least on a persistent disk that is backed up. Files are currently written to `./uploads`.
 - Set a new `SESSION_SECRET` and an `https://` `APP_URL` (this also marks the cookies secure), and fill in the SMTP settings.
 - **Behind a reverse proxy or a hosting platform's load balancer, set `TRUST_PROXY="1"`.** Without it every visitor seems to come from the proxy and they all share one rate limit, for example 15 phone codes in 10 minutes and 30 sign-ins in 5 minutes for the whole shop. FixFlow takes the last address in `X-Forwarded-For`, so it expects exactly one proxy that adds it. If the proxy runs on the same machine, also set `HOST="127.0.0.1"`, or people can go around it and send any address they like.

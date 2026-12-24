@@ -1,6 +1,6 @@
 // Browser end-to-end tests.  Run: npm run test:e2e
 //
-// Builds the app, starts it in PRODUCTION mode on port 3013 with its own database (prisma/e2e.db)
+// Builds the app, starts it in PRODUCTION mode on port 3013 with its own throwaway PostgreSQL
 // and drives the installed Microsoft Edge. SMS codes are read from a local stand-in gateway. The
 // database and the files uploaded by the run are deleted at the end; dev.db is never touched.
 // The last scenario restarts the server with other settings (no SMS gateway, TRUST_PROXY=1).
@@ -18,11 +18,12 @@ import { inflateSync } from "node:zlib";
 import type { PrismaClient } from "@prisma/client";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
 import { io, type Socket } from "socket.io-client";
+import { startPostgres } from "./postgres";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3013;
 const BASE = `http://localhost:${PORT}`;
-const DB_FILE = path.join(root, "prisma", "e2e.db");
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 const artifacts = path.join(os.tmpdir(), `fixflow-e2e-${process.pid}`);
 
 // The demo password of prisma/seed.ts, and a replacement set by the password test.
@@ -423,7 +424,7 @@ async function servedWhole(who: Actor, name: string) {
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
-  DATABASE_URL: "file:./e2e.db",
+  DATABASE_URL: "", // set once the throwaway database is running
   SESSION_SECRET: "fixflow-e2e-only-session-secret-0123456789",
   PORT: String(PORT),
   APP_URL: BASE,
@@ -511,7 +512,7 @@ async function refusesToStart(secret: string) {
 
 /** Deletes the files this run uploaded (listed in its own database), then the database. */
 async function removeRunData() {
-  if (!existsSync(DB_FILE)) return;
+  if (!postgres) return;
   process.env.DATABASE_URL = env.DATABASE_URL;
   const { PrismaClient } = await import("@prisma/client");
   const client = new PrismaClient();
@@ -524,7 +525,7 @@ async function removeRunData() {
   } finally {
     await client.$disconnect();
   }
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(DB_FILE + suffix, { force: true, maxRetries: 20, retryDelay: 200 });
+  await postgres.stop();
 }
 
 // ---------- the tests ----------
@@ -1070,6 +1071,7 @@ async function run() {
       assert.ok(table.includes("Priya") && !/inactive/.test(table), `an active technician is labelled inactive: ${table}`);
       await visit(admin.page, "/admin/outbox");
       await sees(admin.page, "SMS: verification code");
+      await sees(admin.page, /New (request|warranty claim|urgent request) FF-\d+/);
       const text = (await admin.page.locator("main").textContent())!;
       for (const { code } of sms) assert.ok(!new RegExp(`(?<!\\d)${code}(?!\\d)`).test(text), "an SMS code is in the outbox");
       assert.ok((await bodyText(admin.page)).length > 0);
@@ -1674,12 +1676,13 @@ if (!(await portFree())) {
   process.exit(1);
 }
 try {
-  await removeRunData(); // left over from an interrupted run
+  postgres = await startPostgres();
+  env.DATABASE_URL = postgres.url;
   if (!process.env.E2E_SKIP_BUILD) {
     console.log("Building the app (next build)...");
     node(["node_modules/next/dist/bin/next", "build"]);
   }
-  node(["node_modules/prisma/build/index.js", "db", "push", "--skip-generate"]);
+  node(["node_modules/prisma/build/index.js", "migrate", "deploy"]);
   node(["node_modules/tsx/dist/cli.mjs", "prisma/seed.ts"]);
   await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
   env.SMS_WEBHOOK_URL = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/sms`;
@@ -1718,3 +1721,5 @@ if (failures.length) {
 } else {
   console.log(`\nAll ${passed} browser checks passed in ${seconds} s.`);
 }
+// PostgreSQL's exit hook would turn a failure into exit code 0.
+process.exit(process.exitCode ?? 0);

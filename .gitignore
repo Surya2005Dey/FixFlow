@@ -5,6 +5,7 @@ next-env.d.ts
 .env
 prisma/*.db
 prisma/*.db-*
+prisma/local-pg/
 uploads/
 .env.*
 !.env.example

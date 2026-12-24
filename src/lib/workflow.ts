@@ -1,5 +1,6 @@
 // Every state change of a job goes through this file. Screens and server actions
 // only call these functions, so the business rules live in one place.
+import type { Job } from "@prisma/client";
 import { randomBytes, randomInt } from "node:crypto";
 import { db } from "./db";
 import { UserError } from "./errors";
@@ -137,6 +138,8 @@ export async function createRequest(input: RequestInput) {
   // the same job number, so the whole step is retried.
   const save = () =>
     db.$transaction(async (tx) => {
+      // One booking at a time picks the next job number (released when the transaction ends).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('job-number'))`;
       const ownerId =
         customerId ??
         (
@@ -200,7 +203,31 @@ export async function createRequest(input: RequestInput) {
     underWarranty ? `Request raised (warranty claim for ${jobRef(underWarranty.number)})` : "Request raised",
     "We received your service request.",
   );
+  // Staff pass their name as `actor`; the owner needs no alert about a job they typed in themselves.
+  if (!input.actor) await alertOwners(job);
   return job;
+}
+
+/** Emails every active owner about a request that came from a customer. */
+async function alertOwners(job: Job) {
+  const [owners, customer] = await Promise.all([
+    db.user.findMany({ where: { role: "ADMIN", active: true }, select: { email: true } }),
+    db.user.findUniqueOrThrow({ where: { id: job.customerId }, select: { name: true, phone: true } }),
+  ]);
+  const kind = job.isWarrantyClaim ? "warranty claim" : job.priority === "URGENT" ? "urgent request" : "request";
+  const body = [
+    `A new ${kind} has come in.`,
+    "",
+    `Customer: ${customer.name}, ${customer.phone}`,
+    `Service: ${job.category}`,
+    `Problem: ${job.title}`,
+    job.description,
+    `Address: ${[job.address, job.area].filter(Boolean).join(", ")}`,
+    `Preferred time: ${job.preferredTime || "Any time"}`,
+    "",
+    `Open it: ${appUrl()}/admin/jobs/${job.id}`,
+  ].join("\n");
+  await Promise.all(owners.map((o) => sendEmail(o.email, `New ${kind} ${jobRef(job.number)}: ${job.title}`, body)));
 }
 
 export type QuoteInput = {
@@ -447,6 +474,7 @@ export async function completeWork(jobId: string, technicianId: string, input: C
       : await tx.quote.findFirst({ where: { jobId, status: "APPROVED" }, orderBy: { version: "desc" } });
     total = quote?.total ?? 0;
     if (parts.length) await tx.partUsed.createMany({ data: parts });
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('invoice-number'))`;
     const last = await tx.invoice.aggregate({ _max: { number: true } });
     await tx.invoice.create({
       data: {
