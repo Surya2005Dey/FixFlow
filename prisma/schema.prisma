@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Money is stored as integer paise (100 paise = 1 rupee).
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  // Not unique: a public request creates a passwordless customer record.
+  // Uniqueness among accounts that have a password is enforced in code.
+  email        String
+  phone        String
+  passwordHash String?
+  role         String   @default("CUSTOMER") // CUSTOMER | TECHNICIAN | ADMIN
+  skills       String   @default("") // comma separated categories
+  area         String   @default("")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  // Raised to sign the user out everywhere, e.g. after a password change.
+  sessionVersion  Int      @default(0)
+  // Set when this person proved they hold `phone` with a one-time code.
+  phoneVerifiedAt DateTime?
+
+  devices      Device[]
+  customerJobs Job[]    @relation("customer")
+  techJobs     Job[]    @relation("technician")
+
+  @@index([email])
+}
+
+model Device {
+  id         String   @id @default(cuid())
+  code       String   @unique // printed on the QR sticker
+  customerId String
+  customer   User     @relation(fields: [customerId], references: [id])
+  category   String
+  brand      String   @default("")
+  model      String   @default("")
+  serialNo   String   @default("")
+  createdAt  DateTime @default(now())
+  jobs       Job[]
+}
+
+model Job {
+  id              String    @id @default(cuid())
+  number          Int       @unique
+  trackToken      String    @unique
+  customerId      String
+  customer        User      @relation("customer", fields: [customerId], references: [id])
+  deviceId        String
+  device          Device    @relation(fields: [deviceId], references: [id])
+  technicianId    String?
+  technician      User?     @relation("technician", fields: [technicianId], references: [id])
+  category        String
+  title           String
+  description     String
+  address         String
+  area            String    @default("")
+  preferredTime   String    @default("")
+  priority        String    @default("NORMAL") // NORMAL | URGENT
+  status          String    @default("NEW")
+  startCode       String
+  finishCode      String
+  codeAttempts    Int       @default(0)
+  // Wrong visit codes over the whole life of the job. Never reset.
+  failedCodes     Int       @default(0)
+  isWarrantyClaim Boolean   @default(false)
+  parentJobId     String?
+  workPerformed   String    @default("")
+  technicianNotes String    @default("")
+  warrantyDays    Int       @default(0)
+  warrantyUntil   DateTime?
+  createdAt       DateTime  @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+
+  attachments Attachment[]
+  quotes      Quote[]
+  parts       PartUsed[]
+  invoice     Invoice?
+  feedback    Feedback?
+  events      JobEvent[]
+
+  @@index([status])
+  @@index([deviceId])
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  jobId        String
+  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  fileName     String // name on disk inside ./uploads
+  originalName String
+  mime         String
+  size         Int
+  kind         String   @default("PROBLEM") // PROBLEM | AFTER
+  createdAt    DateTime @default(now())
+}
+
+model Quote {
+  id           String      @id @default(cuid())
+  jobId        String
+  job          Job         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  version      Int
+  status       String      @default("SENT") // SENT | APPROVED | REJECTED | SUPERSEDED
+  note         String      @default("")
+  discount     Int         @default(0)
+  taxPercent   Int         @default(0)
+  subtotal     Int
+  tax          Int
+  total        Int
+  rejectReason String      @default("")
+  createdAt    DateTime    @default(now())
+  decidedAt    DateTime?
+  items        QuoteItem[]
+
+  @@unique([jobId, version])
+}
+
+model QuoteItem {
+  id          String @id @default(cuid())
+  quoteId     String
+  quote       Quote  @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  kind        String @default("LABOUR") // LABOUR | PART
+  description String
+  qty         Int
+  unitPrice   Int
+}
+
+model PartUsed {
+  id       String @id @default(cuid())
+  jobId    String
+  job      Job    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  name     String
+  qty      Int    @default(1)
+  serialNo String @default("")
+}
+
+model Invoice {
+  id        String    @id @default(cuid())
+  number    Int       @unique
+  jobId     String    @unique
+  job       Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  quoteId   String?
+  total     Int
+  status    String    @default("UNPAID") // UNPAID | PAID
+  method    String    @default("") // CASH | UPI | CARD | BANK | WARRANTY
+  paidAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model Feedback {
+  id        String   @id @default(cuid())
+  jobId     String   @unique
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model JobEvent {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  actor     String
+  message   String
+  createdAt DateTime @default(now())
+}
+
+/// One-time phone codes. Only a keyed hash of the code is stored.
+model PhoneCode {
+  id         String    @id @default(cuid())
+  phone      String // E.164, e.g. +919830012345
+  source     String    @default("public") // public | link
+  known      Boolean   @default(false) // sent to an existing customer
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model EmailLog {
+  id        String   @id @default(cuid())
+  to        String
+  subject   String
+  body      String
+  status    String   @default("LOGGED") // LOGGED | SENT | FAILED
+  createdAt DateTime @default(now())
+}
