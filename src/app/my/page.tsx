@@ -4,7 +4,7 @@ import { StatusBadge } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
 import { OPEN_STATUSES, formatDate, jobRef, money } from "@/lib/constants";
 import { db } from "@/lib/db";
-import { maskPhone, normalizePhone } from "@/lib/phone";
+import { maskContact, normalizeContact, contactOf, verifyBy } from "@/lib/contact";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "My requests — FixFlow", robots: { index: false, follow: false } };
@@ -33,11 +33,15 @@ export default async function MyPage() {
     }),
   ]);
   const now = new Date();
-  // The same rule createRequest uses to pick the record for a verified number.
-  const phone = normalizePhone(user.phone);
-  const verifiedRecord = phone
+  // The same rule createRequest uses to pick the record for a verified number or address.
+  const by = verifyBy();
+  const contact = normalizeContact(contactOf(user), by);
+  const verifiedRecord = contact
     ? await db.user.findFirst({
-        where: { role: "CUSTOMER", phone, phoneVerifiedAt: { not: null } },
+        where:
+          by === "email"
+            ? { role: "CUSTOMER", email: contact, emailVerifiedAt: { not: null } }
+            : { role: "CUSTOMER", phone: contact, phoneVerifiedAt: { not: null } },
         orderBy: { createdAt: "asc" },
         select: { id: true },
       })
@@ -50,7 +54,10 @@ export default async function MyPage() {
           <h1 className="h1">My requests</h1>
           <p className="muted">Hello {user.name}.</p>
           {verifiedRecord?.id === user.id && (
-            <p className="muted">Bookings made with your verified number {maskPhone(user.phone)} appear here.</p>
+            <p className="muted">
+              Bookings made with your verified {by === "email" ? "email" : "number"} {maskContact(contactOf(user))} appear
+              here.
+            </p>
           )}
         </div>
         <Link href="/request" className="btn">

@@ -3,8 +3,8 @@ import { changePhone } from "@/app/phone-actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { PhoneVerify } from "@/components/phone-verify";
 import { CATEGORIES } from "@/lib/constants";
-import { maskPhone } from "@/lib/phone";
-import { verifiedPhones } from "@/lib/phone-session";
+import { contactOf, maskContact, WORDS } from "@/lib/contact";
+import { verifiedContacts } from "@/lib/phone-session";
 import { bookRepair } from "./actions";
 import { bookingIdentity } from "./booking-identity";
 import { FileField } from "./file-field";
@@ -20,31 +20,38 @@ export default async function RequestPage({
 }) {
   const { category } = await searchParams;
   const preset = CATEGORIES.find((c) => c === category) ?? "";
-  const { customer, phone } = await bookingIdentity();
+  const { customer, contact, by } = await bookingIdentity();
+  const thing = by === "email" ? "email address" : "number";
 
-  if (!phone) {
-    // A signed-in customer may have proven some other number, which does not count here.
-    const otherProven = !!customer && (await verifiedPhones()).length > 0;
+  if (!contact) {
+    // A signed-in customer may have proven something else, which does not count here.
+    const otherProven = !!customer && (await verifiedContacts()).length > 0;
     return (
       <div className="container-page max-w-2xl">
         <h1 className="h1">Book a repair</h1>
         <p className="muted mt-1">
-          First verify your mobile number. Then tell us what is broken and you get a private page to track it.
+          First verify your {by === "email" ? "email address" : "mobile number"}. Then tell us what is broken and you get
+          a private page to track it.
         </p>
         {otherProven && (
           <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            Your account uses the number {maskPhone(customer.phone)}. Please verify that one, or sign out to book with
-            another number.
+            Your account uses the {thing} {maskContact(contactOf(customer))}. Please verify that one, or sign out to book
+            with another {thing}.
           </p>
         )}
         <div className="mt-5">
           <PhoneVerify
+            by={by}
             target={{ kind: "own" }}
-            title={customer ? "Verify the number on your account" : "Verify your mobile number"}
+            title={
+              customer
+                ? `Verify the ${thing} on your account`
+                : `Verify your ${by === "email" ? "email address" : "mobile number"}`
+            }
             help={
               customer
-                ? `Enter your account number ${maskPhone(customer.phone)}. We send it a 6 digit code.`
-                : "We send a 6 digit code to this number. No account or password needed."
+                ? `Enter your account ${thing} ${maskContact(contactOf(customer))}. We send it a 6 digit code.`
+                : `We send a 6 digit code to this ${thing}. No account or password needed.`
             }
           />
         </div>
@@ -63,13 +70,13 @@ export default async function RequestPage({
 
       <section className="card mt-5 flex flex-wrap items-center justify-between gap-3" data-testid="verified-phone">
         <div>
-          <span className="label">Mobile number</span>
-          <span className="font-semibold">{phone}</span>
+          <span className="label">{WORDS[by].label}</span>
+          <span className="font-semibold break-all">{contact}</span>
           <span className="badge ml-2 bg-emerald-100 text-emerald-800">Verified</span>
         </div>
         {!customer && (
           <form action={changePhone} data-testid="change-phone">
-            <SubmitButton className="btn-secondary">Use a different number</SubmitButton>
+            <SubmitButton className="btn-secondary">Use a different {thing}</SubmitButton>
           </form>
         )}
       </section>
@@ -160,10 +167,18 @@ export default async function RequestPage({
                 <span className="label">Name</span>
                 <input className="input" name="name" required maxLength={80} autoComplete="name" />
               </label>
-              <label className="block">
-                <span className="label">Email</span>
-                <input className="input" type="email" name="email" required maxLength={200} autoComplete="email" />
-              </label>
+              {by === "email" ? (
+                <label className="block">
+                  <span className="label">Mobile number</span>
+                  <input className="input" type="tel" name="phone" required maxLength={20} autoComplete="tel" />
+                  <span className="muted mt-1 block">The technician calls this number.</span>
+                </label>
+              ) : (
+                <label className="block">
+                  <span className="label">Email</span>
+                  <input className="input" type="email" name="email" required maxLength={200} autoComplete="email" />
+                </label>
+              )}
             </fieldset>
           )}
 

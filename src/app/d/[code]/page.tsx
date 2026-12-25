@@ -7,6 +7,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { PhoneVerify } from "@/components/phone-verify";
 import { currentUser } from "@/lib/auth";
 import { OPEN_STATUSES, formatDate } from "@/lib/constants";
+import { contactOf, verifyBy, WORDS } from "@/lib/contact";
 import { db } from "@/lib/db";
 import { hasProven } from "@/lib/phone-session";
 import { FileField } from "../../request/file-field";
@@ -19,10 +20,13 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-/** The owner's number is read only to check the proof. It never reaches the page. */
+/** The owner's number and address are read only to check the proof. They never reach the page. */
 async function ownerProven(code: string) {
-  const device = await db.device.findUnique({ where: { code }, select: { customer: { select: { phone: true } } } });
-  return !!device && hasProven(device.customer.phone);
+  const device = await db.device.findUnique({
+    where: { code },
+    select: { customer: { select: { phone: true, email: true } } },
+  });
+  return !!device && hasProven(contactOf(device.customer));
 }
 
 export default async function PassportPage({ params }: { params: Promise<{ code: string }> }) {
@@ -104,9 +108,10 @@ export default async function PassportPage({ params }: { params: Promise<{ code:
 
       {needsPhone ? (
         <PhoneVerify
+          by={verifyBy()}
           target={{ kind: "device", code: device.code }}
           title="Report a problem"
-          help="Enter the phone number registered for this appliance. We send it a 6 digit code, then you can describe the problem."
+          help={`Enter the ${WORDS[verifyBy()].name} registered for this appliance. We send it a 6 digit code, then you can describe the problem.`}
         />
       ) : (
         <section className="card">

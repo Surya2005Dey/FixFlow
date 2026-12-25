@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startFakeSmtp } from "./fake-smtp";
 import { startPostgres } from "./postgres";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,6 +22,9 @@ process.env.TWILIO_ACCOUNT_SID = "";
 process.env.SMS_WEBHOOK_URL = "";
 process.env.SMS_WEBHOOK_TOKEN = "";
 process.env.SMS_DEMO = "1";
+process.env.VERIFY_BY = "";
+process.env.SMTP_HOST = "";
+process.env.SMTP_USER = "";
 
 // Stand-in SMS gateway. Every message it receives is kept in `inbox`.
 const inbox: { to: string; text: string; authorization?: string }[] = [];
@@ -153,7 +157,7 @@ try {
   await test("a code is sent to the normalised number and works exactly once", async () => {
     const phone = newPhone();
     const result = await otp.requestCode(phone.slice(3)); // typed without +91
-    assert.equal(result.phone, phone);
+    assert.equal(result.contact, phone);
     assert.equal(result.demoCode, undefined);
     assert.equal(inbox.at(-1)!.to, phone);
     const code = lastCode(phone);
@@ -327,7 +331,7 @@ try {
       mode({ production, gateway: true });
       const result = await otp.requestCode(newPhone());
       assert.equal(result.demoCode, undefined, `production=${production}`);
-      issuedCodes.push(lastCode(result.phone));
+      issuedCodes.push(lastCode(result.contact));
     }
   });
 
@@ -368,6 +372,91 @@ process.env.SMS_DEMO = "1";
       assert.ok(!issuedCodes.includes(row.codeHash));
     }
   });
+
+  // Email codes: used on their own when there is no SMS gateway but mail is set up.
+  const mail = await startFakeSmtp();
+  const byEmail = async (run: () => Promise<void>) => {
+    mode({ gateway: false });
+    process.env.SMTP_HOST = "127.0.0.1";
+    process.env.SMTP_PORT = String(mail.port);
+    try {
+      await run();
+    } finally {
+      process.env.SMTP_HOST = "";
+      process.env.VERIFY_BY = "";
+    }
+  };
+
+  await test("without an SMS gateway the code goes by email and works once", () =>
+    byEmail(async () => {
+      await db.phoneCode.deleteMany();
+      const sent = await otp.requestCode("  Mina@Example.TEST ");
+      assert.equal(sent.contact, "mina@example.test");
+      assert.equal(sent.demoCode, undefined, "a code that was mailed must not be shown on screen");
+      const code = mail.codeFor("mina@example.test")!;
+      issuedCodes.push(code);
+      await refuses(() => otp.confirmCode("mina@example.test", wrong(code), sent.id), /Check the email/);
+      await refuses(() => otp.confirmCode("someone@example.test", code), /expired/);
+      assert.equal(await otp.confirmCode("MINA@example.test", code, sent.id), "mina@example.test");
+      await refuses(() => otp.confirmCode("mina@example.test", code, sent.id), /expired/);
+    }));
+
+  await test("the outbox records a mailed code without the code", () =>
+    byEmail(async () => {
+      const row = await db.emailLog.findFirstOrThrow({ where: { to: "mina@example.test" } });
+      assert.equal(row.status, "SENT");
+      assert.doesNotMatch(`${row.subject}\n${row.body}`, /\d{6}/);
+    }));
+
+  await test("each way of verifying takes only its own kind of contact", async () => {
+    await byEmail(async () => {
+      await refuses(() => otp.requestCode("9800012345"), /valid email/);
+      await refuses(() => otp.requestCode("a@b.test, c@d.test"), /valid email/);
+    });
+    mode();
+    await refuses(() => otp.requestCode("mina@example.test"), /valid mobile/);
+  });
+
+  await test("an address cannot be dressed up to look like a new one", () =>
+    byEmail(async () => {
+      for (const dressed of ["mina@example.test(1)", "(2)mina@example.test", "g1:mina@example.test", "<mina@example.test>"])
+        await refuses(() => otp.requestCode(dressed), /valid email/);
+    }));
+
+  await test("mailed codes have a daily limit that leaves room for other mail", () =>
+    byEmail(async () => {
+      await db.phoneCode.deleteMany();
+      const hoursAgo = new Date(Date.now() - 2 * 3_600_000);
+      await db.phoneCode.createMany({
+        data: Array.from({ length: otp.MAX_NEW_MAILS_PER_DAY }, (_, i) => ({
+          phone: `filler${i}@example.test`,
+          codeHash: "0".repeat(64),
+          createdAt: hoursAgo,
+          expiresAt: hoursAgo,
+        })),
+      });
+      await refuses(() => otp.requestCode("late@example.test"), /busy/);
+    }));
+
+  await test("a mail server that is down leaves no usable code", () =>
+    byEmail(async () => {
+      process.env.SMTP_PORT = "1";
+      await db.phoneCode.deleteMany();
+      await refuses(() => otp.requestCode("down@example.test"), /could not send the email/);
+      const row = await db.phoneCode.findFirstOrThrow({ where: { phone: "down@example.test" } });
+      assert.ok(row.consumedAt);
+    }));
+
+  await test("email codes in production need a mail server", () =>
+    byEmail(async () => {
+      mode({ production: true, gateway: false });
+      process.env.VERIFY_BY = "email";
+      process.env.SMTP_HOST = "";
+      await refuses(() => otp.requestCode("prod@example.test"), /Email verification is not set up/);
+      assert.equal(await db.phoneCode.count({ where: { phone: "prod@example.test" } }), 0);
+      mode();
+    }));
+  await mail.stop();
 
   await test("all numbers together are capped per hour", async () => {
     await db.phoneCode.deleteMany();

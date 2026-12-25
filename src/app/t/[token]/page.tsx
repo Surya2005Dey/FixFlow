@@ -7,6 +7,7 @@ import { PhoneVerify } from "@/components/phone-verify";
 import { Attachments, QuoteTable, Stars, StatusBadge, Timeline } from "@/components/ui";
 import { currentUser } from "@/lib/auth";
 import { CANCELLABLE, OPEN_STATUSES, formatDate, formatDateTime, jobRef, money } from "@/lib/constants";
+import { contactOf, maskContact, verifyBy, WORDS } from "@/lib/contact";
 import { db } from "@/lib/db";
 import { maskPhone } from "@/lib/phone";
 import { hasProven } from "@/lib/phone-session";
@@ -88,8 +89,10 @@ export default async function TrackingPage({ params }: { params: Promise<{ token
     offerAccount = !!claimable && !taken && !!job.customer.email;
   }
 
-  // The link is enough to look. Acting, or seeing a visit code, needs the job's phone.
-  const proven = await hasProven(job.customer.phone);
+  // The link is enough to look. Acting, or seeing a visit code, needs the job's phone or email.
+  const by = verifyBy();
+  const contact = contactOf(job.customer);
+  const proven = await hasProven(contact);
   const codes =
     proven && (showStartCode || showFinishCode)
       ? await db.job.findUnique({ where: { trackToken: token }, select: { startCode: true, finishCode: true } })
@@ -124,24 +127,31 @@ export default async function TrackingPage({ params }: { params: Promise<{ token
         <Progress status={job.status} warranty={job.isWarrantyClaim} />
         <p className="mt-3 text-sm text-stone-600">{nextStep(job.status, job.isWarrantyClaim)}</p>
         <p className="muted mt-2">
-          Keep this link private: anyone with it can see this request. Only your phone unlocks the visit codes and price
+          Keep this link private: anyone with it can see this request. Only your {by} unlocks the visit codes and price
           approval.
         </p>
       </section>
 
-      {needsPhone && (
+      {needsPhone && !contact && (
+        <p className="card mt-4 max-w-xl border-amber-300" data-testid="no-contact">
+          This request has no email address yet. Please call the shop to add one. Then you can see your visit codes and
+          approve the price.
+        </p>
+      )}
+      {needsPhone && contact && (
         <div className="mt-4 max-w-xl">
           <PhoneVerify
+            by={by}
             target={{ kind: "job", token }}
-            hint={maskPhone(job.customer.phone)}
-            title="Verify your phone to continue"
-            help={
+            hint={maskContact(contact)}
+            title={`Verify your ${by} to continue`}
+            help={`${
               showStartCode || showFinishCode
-                ? "Your visit code is hidden until we know it is you. We send a 6 digit code to the number on this request."
+                ? "Your visit code is hidden until we know it is you. We send a 6 digit code to"
                 : pending
-                  ? "To approve or decline the price, enter the code we send to the number on this request."
-                  : "To make changes here, enter the code we send to the number on this request."
-            }
+                  ? "To approve or decline the price, enter the code we send to"
+                  : "To make changes here, enter the code we send to"
+            } the ${by === "email" ? "email address" : "number"} on this request.`}
           />
         </div>
       )}
@@ -244,7 +254,7 @@ export default async function TrackingPage({ params }: { params: Promise<{ token
                   </details>
                 </>
               ) : (
-                <p className="muted mt-4">Verify your phone number above to approve or decline.</p>
+                <p className="muted mt-4">Verify your {WORDS[by].name} above to approve or decline.</p>
               )}
             </section>
           )}
@@ -258,7 +268,7 @@ export default async function TrackingPage({ params }: { params: Promise<{ token
                   {job.feedback.comment && <p className="muted mt-1">{job.feedback.comment}</p>}
                 </div>
               ) : !proven ? (
-                <p className="muted mt-2">Verify your phone number above to rate this job.</p>
+                <p className="muted mt-2">Verify your {WORDS[by].name} above to rate this job.</p>
               ) : (
                 <ActionForm action={sendFeedback.bind(null, token)} className="mt-3 space-y-3">
                   <fieldset>

@@ -1,6 +1,7 @@
 import { currentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { invoicePdf, reportPdf } from "@/lib/pdf";
+import { contactOf } from "@/lib/contact";
 import { hasProven } from "@/lib/phone-session";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const job = await db.job.findUnique({
     where: { id },
-    select: { technicianId: true, trackToken: true, customer: { select: { phone: true } } },
+    select: { technicianId: true, trackToken: true, customer: { select: { phone: true, email: true } } },
   });
   if (!job) return notFound();
 
@@ -27,7 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!staff && search.get("t") !== job.trackToken) return notFound();
 
   // With only the link, contact details are masked, as on the tracking page.
-  const mask = !staff && !(await hasProven(job.customer.phone));
+  const mask = !staff && !(await hasProven(contactOf(job.customer)));
   const doc = type === "invoice" ? await invoicePdf(id, mask) : await reportPdf(id, mask);
   if (!doc) return notFound();
 

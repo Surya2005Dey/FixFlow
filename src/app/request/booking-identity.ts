@@ -1,16 +1,18 @@
 import { currentUser } from "@/lib/auth";
-import { normalizePhone } from "@/lib/phone";
-import { hasProven, verifiedPhones } from "@/lib/phone-session";
+import { contactOf, normalizeContact, verifyBy } from "@/lib/contact";
+import { hasProven, verifiedContacts } from "@/lib/phone-session";
 
-/** Who is booking, and the proven number the booking will use (null until one is proven). */
+/** Who is booking, and the proven number or address the booking will use (null until proven). */
 export async function bookingIdentity() {
+  const by = verifyBy();
   const user = await currentUser();
   const customer = user?.role === "CUSTOMER" ? user : null;
-  // A signed-in customer books under their account, so the proven number must be the account's.
-  const phone = customer
-    ? (await hasProven(customer.phone))
-      ? normalizePhone(customer.phone)
+  // A signed-in customer books under their account, so what is proven must be the account's.
+  const contact = customer
+    ? (await hasProven(contactOf(customer)))
+      ? normalizeContact(contactOf(customer), by)
       : null
-    : ((await verifiedPhones()).at(-1) ?? null);
-  return { customer, phone };
+    : // A proven number is not a proven address, and the other way round.
+      ((await verifiedContacts()).filter((c) => normalizeContact(c, by) === c).at(-1) ?? null);
+  return { customer, contact, by };
 }

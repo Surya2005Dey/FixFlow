@@ -23,7 +23,7 @@ export default async function LoginPage() {
           <SubmitButton className="btn w-full">Sign in</SubmitButton>
         </ActionForm>
         <p className="muted mt-3">
-          Customer and forgot your password? Open the tracking link of any request, verify your phone and set a new one.
+          Customer and forgot your password? Open the tracking link of any request, verify with a one-time code and set a new one.
         </p>
         {process.env.NODE_ENV !== "production" && (
           <p className="muted mt-4 rounded-xl bg-stone-100 p-3">

@@ -479,6 +479,88 @@ try {
     assert.equal((await alerts()).length, before + 1);
   });
 
+  /** A booking made through the site: exactly one of the two contacts was proven. */
+  const book = (email: string, phone: string, by: "email" | "phone") =>
+    flow.createRequest({
+      name: "Booker",
+      email,
+      phone,
+      category: "AC",
+      title: "AC not cooling",
+      description: "Blows warm air.",
+      address: "1 Lake View Road",
+      emailVerified: by === "email",
+      phoneVerified: by === "phone",
+    });
+  const owner = (job: { customerId: string }) => db.user.findUniqueOrThrow({ where: { id: job.customerId } });
+
+  await test("a booking proven by email is grouped by email, never by the typed phone", async () => {
+    const first = await book("asha@example.test", "9811100001", "email");
+    assert.ok((await owner(first)).emailVerifiedAt);
+    assert.equal((await owner(first)).phoneVerifiedAt, null);
+    const stranger = await book("other@example.test", "9811100001", "email");
+    assert.notEqual(stranger.customerId, first.customerId, "a typed phone number must not open someone's records");
+    const again = await book("ASHA@example.test", "9811100002", "email");
+    assert.equal(again.customerId, first.customerId);
+    assert.equal((await owner(again)).phone, "+919811100002");
+
+    // Someone who proved a phone keeps it to themselves, whatever another visitor types.
+    const victim = await book("vik@example.test", "9811100003", "phone");
+    const intruder = await book("intruder@example.test", "9811100003", "email");
+    assert.notEqual(intruder.customerId, victim.customerId);
+    assert.equal((await owner(victim)).email, "vik@example.test");
+    // And the other way round: typing a proven email proves nothing in a phone booking.
+    const typed = await book("asha@example.test", "9811100004", "phone");
+    assert.notEqual(typed.customerId, first.customerId);
+  });
+
+  await test("the shop's entry never drops a caller's new number", async () => {
+    const proven = await book("ravi@example.test", "9811100008", "email");
+    const job = await flow.createRequest({
+      actor: ADMIN,
+      name: "Ravi",
+      email: "ravi@example.test",
+      phone: "9811100009",
+      category: "AC",
+      title: "Called again",
+      description: "Phone call.",
+      address: "3 Lake View Road",
+    });
+    assert.notEqual(job.customerId, proven.customerId);
+    assert.equal((await owner(job)).phone, "+919811100009");
+  });
+
+  await test("a detail that changes without a code is unproven again", async () => {
+    const job = await book("dev@example.test", "9811100005", "email");
+    await db.user.update({ where: { id: job.customerId }, data: { phoneVerifiedAt: new Date() } });
+    await book("dev.new@example.test", "9811100005", "phone");
+    const after = await owner(job);
+    assert.equal(after.email, "dev.new@example.test");
+    assert.equal(after.emailVerifiedAt, null);
+    await db.user.update({ where: { id: job.customerId }, data: { emailVerifiedAt: new Date() } });
+    await book("dev.new@example.test", "9811100006", "email");
+    assert.equal((await owner(job)).phoneVerifiedAt, null);
+  });
+
+  await test("the shop can add or fix an email, but never a proven one", async () => {
+    const job = await flow.createRequest({
+      actor: ADMIN,
+      name: "Caller",
+      email: "",
+      emailOptional: true,
+      phone: "9811100007",
+      category: "AC",
+      title: "Booked by phone",
+      description: "Phone call.",
+      address: "2 Lake View Road",
+    });
+    await refuses(() => flow.correctCustomerEmail(job.id, "not an address", ADMIN), /valid email/);
+    await flow.correctCustomerEmail(job.id, " Caller@Example.test ", ADMIN);
+    assert.equal((await owner(job)).email, "caller@example.test");
+    await db.user.update({ where: { id: job.customerId }, data: { emailVerifiedAt: new Date() } });
+    await refuses(() => flow.correctCustomerEmail(job.id, "shop@example.test", ADMIN), /verified/);
+  });
+
   await test("emails are only logged when SMTP is not set", async () => {
     const emails = await db.emailLog.findMany();
     assert.ok(emails.length > 0);

@@ -12,6 +12,7 @@
     "seed": "tsx prisma/seed.ts",
     "create-admin": "tsx scripts/create-admin.ts",
     "create-admin:live": "tsx --env-file=.env.live scripts/create-admin.ts",
+    "mail:live": "tsx scripts/setup-mail.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx scripts/flow-test.ts && tsx scripts/otp-test.ts",
     "test:otp": "tsx scripts/otp-test.ts",

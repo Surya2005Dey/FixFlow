@@ -3,7 +3,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { currentUser } from "@/lib/auth";
 import { clientIp } from "@/lib/client-ip";
 import { UserError } from "@/lib/errors";
-import { verifiedPhones } from "@/lib/phone-session";
+import { verifiedContacts } from "@/lib/phone-session";
 import { rateLimit } from "@/lib/rate-limit";
 import { CLOUD_UPLOAD_NAME, MAX_SIZE, TYPES } from "@/lib/upload-rules";
 import { cloudUploads } from "@/lib/uploads";
@@ -17,8 +17,8 @@ export async function POST(request: Request) {
       request,
       body: (await request.json()) as HandleUploadBody,
       onBeforeGenerateToken: async (pathname) => {
-        if (!(await currentUser()) && !(await verifiedPhones()).length)
-          throw new UserError("Verify your phone number or sign in first.");
+        if (!(await currentUser()) && !(await verifiedContacts()).length)
+          throw new UserError("Verify your phone number or email, or sign in first.");
         if (!CLOUD_UPLOAD_NAME.test(pathname)) throw new UserError("That file cannot be uploaded.");
         await rateLimit(`upload:${await clientIp()}`, 40, 60 * 60_000);
         return { allowedContentTypes: Object.keys(TYPES), maximumSizeInBytes: MAX_SIZE, addRandomSuffix: true };

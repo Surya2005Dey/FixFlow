@@ -127,7 +127,7 @@ export default function HomePage() {
                 See how it works
               </a>
             </div>
-            <p className="muted mt-3">No account needed. Your phone protects the price approval and visit codes.</p>
+            <p className="muted mt-3">No account needed. A one-time code protects the price approval and visit codes.</p>
           </div>
           <TrackingPreview />
         </div>

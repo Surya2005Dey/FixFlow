@@ -15,7 +15,7 @@ async function jobStamp(token: string) {
     select: {
       status: true,
       technicianId: true,
-      customer: { select: { phoneVerifiedAt: true } },
+      customer: { select: { phoneVerifiedAt: true, emailVerifiedAt: true } },
       invoice: { select: { status: true } },
       _count: { select: { events: true, attachments: true, quotes: true } },
     },
@@ -36,7 +36,7 @@ async function staffStamp() {
       db.attachment.count({ where: scoped ? { job: mine } : {} }),
       db.user.aggregate({
         where: scoped ? { customerJobs: { some: mine } } : {},
-        _max: { phoneVerifiedAt: true },
+        _max: { phoneVerifiedAt: true, emailVerifiedAt: true },
       }),
       scoped ? 0 : db.emailLog.count(),
     ]),

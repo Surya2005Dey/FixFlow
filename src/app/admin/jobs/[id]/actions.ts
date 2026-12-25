@@ -92,6 +92,13 @@ export async function correctPhoneAction(jobId: string, _: ActionState, form: Fo
   });
 }
 
+export async function correctEmailAction(jobId: string, _: ActionState, form: FormData): Promise<ActionState> {
+  return asAdmin(async (actor) => {
+    await flow.correctCustomerEmail(jobId, text(form.get("email")), actor);
+    return "Email address updated.";
+  });
+}
+
 export async function cancelAction(jobId: string, _: ActionState, form: FormData): Promise<ActionState> {
   return asAdmin(async (actor) => {
     await flow.cancelJob(jobId, actor, text(form.get("reason")));

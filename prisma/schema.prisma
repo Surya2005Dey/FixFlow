@@ -26,6 +26,8 @@ model User {
   sessionVersion  Int      @default(0)
   // Set when this person proved they hold `phone` with a one-time code.
   phoneVerifiedAt DateTime?
+  // The same for `email`, used while codes go by email.
+  emailVerifiedAt DateTime?
 
   devices      Device[]
   customerJobs Job[]    @relation("customer")
@@ -173,10 +175,10 @@ model JobEvent {
   createdAt DateTime @default(now())
 }
 
-/// One-time phone codes. Only a keyed hash of the code is stored.
+/// One-time codes for a phone or an email. Only a keyed hash of the code is stored.
 model PhoneCode {
   id         String    @id @default(cuid())
-  phone      String // E.164, e.g. +919830012345
+  phone      String // what is being proven: E.164 (+919830012345) or an email address
   source     String    @default("public") // public | link
   known      Boolean   @default(false) // sent to an existing customer
   codeHash   String

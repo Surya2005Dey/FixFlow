@@ -6,6 +6,7 @@ import { db } from "./db";
 import { UserError } from "./errors";
 import { CANCELLABLE, CATEGORIES, OPEN_STATUSES, PAYMENT_METHODS, jobRef, money } from "./constants";
 import { appUrl, sendEmail } from "./notify";
+import { normalizeEmail } from "./contact";
 import { normalizePhone, samePhone } from "./phone";
 
 const MAX_CODE_ATTEMPTS = 5;
@@ -76,6 +77,7 @@ export type RequestInput = {
   priority?: string;
   /** Set only by the server after a one-time code. */
   phoneVerified?: boolean;
+  emailVerified?: boolean;
   /** Who raised it, for the timeline. Defaults to "Customer". */
   actor?: string;
 };
@@ -100,35 +102,57 @@ export async function createRequest(input: RequestInput) {
   }
 
   let contact: { name: string; email: string; phone: string } | null = null;
+  const proven = input.phoneVerified || input.emailVerified;
   if (!customerId) {
     const name = clean(input.name, 80);
-    const email = clean(input.email).toLowerCase();
+    const typed = clean(input.email);
+    const email = normalizeEmail(typed) ?? "";
     const phone = clean(input.phone, 20);
     if (!name) throw new UserError("Please enter your name.");
-    if ((email || !input.emailOptional) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-      throw new UserError("Please enter a valid email address.");
+    if (!email && (typed || !input.emailOptional)) throw new UserError("Please enter a valid email address.");
     const e164 = normalizePhone(phone);
     if (!e164) throw new UserError("Please enter a valid phone number.");
     contact = { name, email, phone: e164 };
-    // A number that was proven before belongs to the same person: keep their history together.
+    // A number or address that was proven before belongs to the same person: keep their history
+    // together. Only what was proven counts; the rest of a form is just what somebody typed, so a
+    // booking proven by email is never matched by its phone number, and the other way round.
+    // The shop's own entries match by phone only, so a caller's new number is never dropped.
     // Older records may hold the number without the country code.
-    const matches = (
-      await db.user.findMany({
-        where: { role: "CUSTOMER", phone: { endsWith: e164.slice(-4) }, phoneVerifiedAt: { not: null } },
-        orderBy: { createdAt: "asc" },
-      })
-    ).filter((u) => samePhone(u.phone, e164));
+    const byPhone = input.emailVerified
+      ? []
+      : (
+          await db.user.findMany({
+            where: { role: "CUSTOMER", phone: { endsWith: e164.slice(-4) }, phoneVerifiedAt: { not: null } },
+            orderBy: { createdAt: "asc" },
+          })
+        ).filter((u) => samePhone(u.phone, e164));
+    const byEmail = input.emailVerified
+      ? await db.user.findMany({
+          where: { role: "CUSTOMER", email, emailVerifiedAt: { not: null } },
+          orderBy: { createdAt: "asc" },
+        })
+      : [];
+    const matches = [...byPhone, ...byEmail];
     const known = matches.find((u) => u.passwordHash) ?? matches[0]; // prefer their account
     if (known) {
       customerId = known.id;
-      // An account keeps its own details; a passwordless record takes the newest ones,
-      // but only when the person proved the number for this booking.
-      if (!known.passwordHash && input.phoneVerified)
-        await db.user.update({ where: { id: known.id }, data: { name, email: email || known.email } });
+      // An account keeps its own details; a passwordless record takes the newest ones, but only
+      // when the person proved themselves for this booking. A changed detail is unproven again.
+      if (!known.passwordHash && proven)
+        await db.user.update({
+          where: { id: known.id },
+          data: input.emailVerified
+            ? { name, phone: e164, phoneVerifiedAt: samePhone(known.phone, e164) ? known.phoneVerifiedAt : null }
+            : {
+                name,
+                email: email || known.email,
+                emailVerifiedAt: !email || email === known.email ? known.emailVerifiedAt : null,
+              },
+        });
     }
   }
 
-  if (customerId && input.phoneVerified) {
+  if (customerId && proven) {
     const open = await db.job.count({ where: { customerId, status: { in: OPEN_STATUSES } } });
     if (open >= MAX_OPEN_PER_CUSTOMER) throw new UserError("You have many open requests already. Please call the shop.");
   }
@@ -143,7 +167,12 @@ export async function createRequest(input: RequestInput) {
         customerId ??
         (
           await tx.user.create({
-            data: { ...contact!, role: "CUSTOMER", phoneVerifiedAt: input.phoneVerified ? new Date() : null },
+            data: {
+              ...contact!,
+              role: "CUSTOMER",
+              phoneVerifiedAt: input.phoneVerified ? new Date() : null,
+              emailVerifiedAt: input.emailVerified ? new Date() : null,
+            },
           })
         ).id;
       const target =
@@ -519,6 +548,19 @@ export async function correctCustomerPhone(jobId: string, phone: string, actor: 
   });
   if (!changed.count) throw new UserError("This customer has a verified number or an account. It cannot be changed here.");
   await record(jobId, actor, "Customer phone number corrected");
+}
+
+/** Adds or fixes an email address, so the customer can get codes. Never for a proven one. */
+export async function correctCustomerEmail(jobId: string, email: string, actor: string) {
+  const job = await loadJob({ id: jobId });
+  const clean = normalizeEmail(email);
+  if (!clean) throw new UserError("Enter a valid email address.");
+  const changed = await db.user.updateMany({
+    where: { id: job.customerId, role: "CUSTOMER", emailVerifiedAt: null, passwordHash: null },
+    data: { email: clean },
+  });
+  if (!changed.count) throw new UserError("This customer has a verified email or an account. It cannot be changed here.");
+  await record(jobId, actor, "Customer email address corrected");
 }
 
 export async function markPaid(jobId: string, method: string, actor: string) {

@@ -1,3 +1,4 @@
+import { verifyBy } from "@/lib/contact";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/auth";
@@ -21,6 +22,7 @@ import {
   abortVisitAction,
   assignAction,
   cancelAction,
+  correctEmailAction,
   correctPhoneAction,
   declineWarrantyAction,
   markPaidAction,
@@ -57,7 +59,7 @@ export default async function AdminJobPage({
     where: { id },
     omit: { startCode: true, finishCode: true },
     include: {
-      customer: { select: { name: true, email: true, phone: true, phoneVerifiedAt: true } },
+      customer: { select: { name: true, email: true, phone: true, phoneVerifiedAt: true, emailVerifiedAt: true } },
       technician: { select: { id: true, name: true, phone: true } },
       device: true,
       attachments: { orderBy: { createdAt: "asc" } },
@@ -137,9 +139,11 @@ export default async function AdminJobPage({
               ? "Assign a technician."
               : "Waiting for the technician.";
 
-  // Until the number is proven (e.g. a job taken over the phone), sharing the link is the next
+  // Until the customer is proven (e.g. a job taken over the phone), sharing the link is the next
   // thing to do, so it moves to the top of the page.
-  const verifiedAt = job.customer.phoneVerifiedAt;
+  const by = verifyBy();
+  const what = by === "email" ? "email address" : "number";
+  const verifiedAt = by === "email" ? job.customer.emailVerifiedAt : job.customer.phoneVerifiedAt;
   // Only whether an account exists; the hash itself is never loaded.
   const hasAccount = !!(await db.user.findFirst({
     where: { id: job.customerId, passwordHash: { not: null } },
@@ -188,8 +192,10 @@ export default async function AdminJobPage({
           </h2>
           <p className="text-sm">
             {verifiedAt
-              ? "This number was verified before. The customer may be asked for a one-time code before approving."
-              : "Their phone number is not verified yet. They open the link and confirm the number with a one-time code before they can approve or see their job codes."}
+              ? `This ${what} was verified before. The customer may be asked for a one-time code before approving.`
+              : by === "email" && !job.customer.email
+                ? "There is no email address yet. Add one in the Customer box, or they cannot approve or see their job codes."
+                : `Their ${by === "email" ? "email address" : "phone number"} is not verified yet. They open the link and confirm the ${what} with a one-time code before they can approve or see their job codes.`}
           </p>
           <div className="max-w-md space-y-2">{share}</div>
         </section>
@@ -358,14 +364,14 @@ export default async function AdminJobPage({
             <p className="flex flex-wrap items-center gap-2" data-testid="phone-verification">
               {verifiedAt ? (
                 <>
-                  <span className="badge bg-emerald-100 text-emerald-800">Phone verified</span>
+                  <span className="badge bg-emerald-100 text-emerald-800">{by === "email" ? "Email" : "Phone"} verified</span>
                   <span className="text-xs text-stone-500">{formatDate(verifiedAt)}</span>
                 </>
               ) : (
-                <span className="badge bg-amber-100 text-amber-800">Phone not verified</span>
+                <span className="badge bg-amber-100 text-amber-800">{by === "email" ? "Email" : "Phone"} not verified</span>
               )}
             </p>
-            {!verifiedAt && !hasAccount && (
+            {!job.customer.phoneVerifiedAt && !hasAccount && (
               <details data-testid="correct-phone">
                 <summary className="cursor-pointer font-semibold text-brand-700">Fix a wrong number</summary>
                 <ActionForm action={correctPhoneAction.bind(null, job.id)} className="mt-2 space-y-2">
@@ -380,6 +386,17 @@ export default async function AdminJobPage({
                   {job.customer.email}
                 </a>
               </p>
+            )}
+            {by === "email" && !verifiedAt && !hasAccount && (
+              <details data-testid="correct-email">
+                <summary className="cursor-pointer font-semibold text-brand-700">
+                  {job.customer.email ? "Fix a wrong email" : "Add an email"}
+                </summary>
+                <ActionForm action={correctEmailAction.bind(null, job.id)} className="mt-2 space-y-2">
+                  <input className="input" type="email" name="email" required maxLength={200} aria-label="Customer email" />
+                  <SubmitButton className="btn-secondary w-full">Save email</SubmitButton>
+                </ActionForm>
+              </details>
             )}
           </section>
 

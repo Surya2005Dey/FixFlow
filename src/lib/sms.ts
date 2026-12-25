@@ -2,9 +2,6 @@ import { db } from "./db";
 
 export const smsConfigured = () => !!(process.env.TWILIO_ACCOUNT_SID || process.env.SMS_WEBHOOK_URL);
 
-/** Shows codes on screen only when asked for (SMS_DEMO=1), with no gateway, and never in production. */
-export const smsDemoMode = () =>
-  process.env.SMS_DEMO === "1" && !smsConfigured() && process.env.NODE_ENV !== "production";
 
 /**
  * Sends one text message. The outbox records that it happened, never the message text,

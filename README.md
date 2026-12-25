@@ -69,11 +69,16 @@ and run `npm run db:local` again.
 | `HOST` | No | Address to listen on. If unset, `npm run dev` accepts connections from this computer only (`localhost`) and `npm start` accepts them on every network interface |
 | `SHOP_NAME`, `SHOP_PHONE`, `SHOP_ADDRESS` | No | Shown on invoices |
 | `UPI_ID` | No | Shows a UPI payment QR on unpaid invoices |
-| `TWILIO_*` or `SMS_WEBHOOK_URL` | Yes in production | Sends the one-time phone codes. Without it, phones cannot be verified, so customers cannot book or approve |
+| `TWILIO_*` or `SMS_WEBHOOK_URL` | No | Sends the one-time codes by SMS. Without it they go by email, if `SMTP_*` is set |
+| `VERIFY_BY` | No | `phone` or `email` forces how customers are verified. Normally leave it empty |
 | `SMS_DEMO` | No | `1` shows the code on screen, only in development and only while no SMS gateway is set. Production ignores it |
 | `SMS_COUNTRY_CODES` | No | Countries that may receive codes, comma separated. Only `+91` if unset, so a customer with a foreign number cannot verify |
 | `TRUST_PROXY` | No | `1` only behind a reverse proxy that adds the visitor's address to `X-Forwarded-For`. Otherwise leave it empty: the header is then ignored |
-| `SMTP_*` | No | Sends real email. Without it, emails are only logged in Admin > Outbox |
+| `SMTP_*` | Yes, unless SMS is set up | Sends real email, including the customer codes. Without it, emails are only logged in Admin > Outbox |
+
+### How customers are verified
+
+One-time codes prove a customer before they book, see a visit code or approve a price. With an SMS gateway the code goes to their **phone**. Without one, but with mail set up, it goes to their **email**; the phone number they type is then unproven, so call it before the visit. For a job taken over the phone, add the customer's email on the job page. With neither SMS nor mail, nobody can verify.
 
 Every new request from a customer emails all active owner accounts, at the address they sign in with, so create the owner with a real address (`npm run create-admin`) and fill in `SMTP_*`. Jobs the owner types in send no alert.
 
@@ -115,6 +120,7 @@ Use three separate sessions so the logins do not replace each other: your normal
 | `npm start` | Run the production build |
 | `npm run seed` | Add demo data (does nothing if it already exists) |
 | `npm run create-admin:live` | Create the owner account in the live database named in `.env.live` |
+| `npm run mail:live` | Connect a Gmail account to the live site, so it can email codes and alerts |
 | `npm test` | Job workflow and phone verification tests on temporary databases |
 | `npm run test:otp` | Phone verification tests only |
 | `npm run test:e2e` | Browser tests of the whole app in production mode |
@@ -199,4 +205,4 @@ Vercel's free Hobby plan is for personal, non-commercial use. A real shop needs 
 ### Before real customers
 
 - **Do not seed demo accounts on a live system.**
-- Set up the SMS gateway for phone codes and send one to your own phone. Until then customers cannot book or approve online; the owner can still enter jobs.
+- Connect mail (`npm run mail:live`) or an SMS gateway, then book a test repair yourself. Until then customers cannot book or approve online; the owner can still enter jobs.

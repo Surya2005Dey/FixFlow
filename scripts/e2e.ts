@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import type { PrismaClient } from "@prisma/client";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
+import { startFakeSmtp } from "./fake-smtp";
 import { startPostgres } from "./postgres";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -424,6 +425,8 @@ const env: NodeJS.ProcessEnv = {
   UPI_ID: "e2e-shop@upi",
   // Emptied, not removed: values in .env only fill variables that are missing. Nothing real is sent.
   SMTP_HOST: "",
+  SMTP_USER: "",
+  VERIFY_BY: "",
   TWILIO_ACCOUNT_SID: "",
   TWILIO_AUTH_TOKEN: "",
   TWILIO_FROM: "",
@@ -1650,6 +1653,110 @@ async function run() {
       assert.match(await as(31, "10.9.9.9"), LIMITED);
       assert.match(await as(32, "10.9.9.8"), WRONG);
     });
+  });
+
+  await scenario("Email codes, when there is no SMS gateway (restarts the server)", true, async () => {
+    const mail = await startFakeSmtp();
+    const shopper = await actor("email-shopper", { viewport: { width: 390, height: 844 } });
+    const elsewhere = await actor("email-elsewhere");
+    const ADDRESS = "lila.e2e@example.test";
+    let tracking = "";
+
+    const prove = async (who: Actor, typed: string | null) => {
+      const box = who.page.getByTestId("phone-verify");
+      if (typed) await box.locator('input[name="email"][type="email"]').fill(typed);
+      const already = mail.inbox.length;
+      await box.getByRole("button", { name: /Send code/ }).click();
+      await until(() => mail.inbox.length > already, "the code to be mailed");
+      await box.locator('input[name="code"]').fill(mail.codeFor(ADDRESS)!);
+      await box.getByRole("button", { name: "Verify" }).click();
+    };
+
+    try {
+      await step("restart: mail set up, no SMS gateway", async () => {
+        await stopServer();
+        await startServer({ SMS_WEBHOOK_URL: "", SMTP_HOST: "127.0.0.1", SMTP_PORT: String(mail.port) });
+      });
+
+      await step("a visitor proves an email address and books with any phone number", async () => {
+        await visit(shopper.page, "/request");
+        await sees(shopper.page, "Verify your email address");
+        await prove(shopper, ADDRESS);
+        const form = shopper.page.getByTestId("booking-form");
+        await form.locator('select[name="category"]').selectOption("AC");
+        await form.locator('input[name="title"]').fill("Fan makes noise");
+        await form.locator('textarea[name="description"]').fill("Rattles at night.");
+        await form.locator('textarea[name="address"]').fill("9 Email Street");
+        await form.locator('input[name="name"]').fill("Lila E2E");
+        assert.equal(await form.locator('input[name="email"]').count(), 0, "the proven address is not typed again");
+        await form.locator('input[name="phone"]').fill("9811122233");
+        await form.getByRole("button", { name: "Send request" }).click();
+        await shopper.page.waitForURL(/\/t\/[\w-]{20,}$/);
+        tracking = shopper.page.url();
+        await shopper.page.getByTestId("cancel-request").waitFor();
+      });
+
+      await step("the link alone does not let another browser act", async () => {
+        await visit(elsewhere.page, tracking);
+        await sees(elsewhere.page, "Verify your email to continue");
+        await sees(elsewhere.page, /l•••@example\.test/);
+        await gone(elsewhere.page, "cancel-request");
+        const text = await bodyText(elsewhere.page);
+        assert.ok(!text.includes(ADDRESS) && !text.includes("+919811122233"), "contact details shown without proof");
+      });
+
+      await step("a code mailed to the customer unlocks it", async () => {
+        // The same address got a code a moment ago from the other screen, which has its own budget.
+        await prove(elsewhere, null);
+        await elsewhere.page.getByTestId("cancel-request").waitFor();
+      });
+
+      await check("the job records the email as proven and the phone as not", async () => {
+        const job = await (await db()).job.findUniqueOrThrow({
+          where: { trackToken: tracking.split("/t/")[1] },
+          include: { customer: true },
+        });
+        assert.equal(job.customer.email, ADDRESS);
+        assert.ok(job.customer.emailVerifiedAt);
+        assert.equal(job.customer.phoneVerifiedAt, null);
+      });
+
+      await check("the outbox holds no mailed code", async () => {
+        const rows = await (await db()).emailLog.findMany({ where: { to: ADDRESS, subject: "Email: verification code" } });
+        assert.equal(rows.length, 2);
+        for (const row of rows) assert.doesNotMatch(row.body, /\d{6}/);
+      });
+
+      // An account that proved only its phone, holding an address nobody ever tested with it.
+      await check("a mailed code cannot take over or vouch for someone else's account", async () => {
+        const database = await db();
+        const job = await database.job.findUniqueOrThrow({ where: { trackToken: tracking.split("/t/")[1] } });
+        await database.user.update({
+          where: { id: job.customerId },
+          data: { passwordHash: "not-a-real-hash", phoneVerifiedAt: new Date(), emailVerifiedAt: null },
+        });
+        await database.phoneCode.updateMany({ data: { createdAt: new Date(Date.now() - 120_000) } });
+        const victim = await actor("email-owner");
+        try {
+          await visit(victim.page, tracking);
+          await prove(victim, null);
+          const reset = victim.page.getByTestId("reset-account-password");
+          await reset.locator("summary").click();
+          await reset.locator('input[name="password"]').fill("a-new-long-password");
+          await reset.getByRole("button", { name: "Set new password" }).click();
+          await alertSays(victim.page, /never confirmed by email/);
+          const account = await database.user.findUniqueOrThrow({ where: { id: job.customerId } });
+          assert.equal(account.emailVerifiedAt, null, "the account was marked as owning the address");
+          assert.equal(account.passwordHash, "not-a-real-hash", "the password was changed");
+        } finally {
+          await victim.context.close();
+        }
+      });
+    } finally {
+      await shopper.context.close();
+      await elsewhere.context.close();
+      await mail.stop();
+    }
   });
 }
 
